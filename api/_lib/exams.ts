@@ -36,7 +36,7 @@ export const RESERVED_SLUGS = new Set([
   "api", "login", "logout", "auth", "dashboard", "admin", "app", "assets", "static",
   "public", "register", "signup", "signin", "about", "help", "bantuan", "harga",
   "fitur", "privacy", "terms", "robots.txt", "sitemap.xml", "favicon.ico", "index",
-  "ulanganku", "ulangan", "hasil", "settings", "pengaturan", "unlockpro", "template", "404", "undefined", "null",
+  "ulanganku", "ulangan", "hasil", "settings", "pengaturan", "unlockpro", "template", "preview", "404", "undefined", "null",
 ]);
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

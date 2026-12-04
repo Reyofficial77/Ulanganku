@@ -25,7 +25,7 @@ function getDeviceId() {
   }
 }
 
-function seededShuffle<T>(items: T[], seed: string) {
+export function seededShuffle<T>(items: T[], seed: string) {
   let h = 1779033703 ^ seed.length;
   for (let i = 0; i < seed.length; i += 1) {
     h = Math.imul(h ^ seed.charCodeAt(i), 3432918353);
@@ -206,9 +206,9 @@ export default function PublicExam({ slug }: { slug: string }) {
   );
 }
 
-function Intro({ exam, onStart }: { exam: PublicExamData; onStart: (name: string) => Promise<void> }) {
+export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamData; onStart: (name: string) => Promise<void>; defaultName?: string }) {
   const { t } = usePreferences();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -476,7 +476,7 @@ function Runner({
   );
 }
 
-function AnswerInput({
+export function AnswerInput({
   question,
   examTitle,
   disabled,

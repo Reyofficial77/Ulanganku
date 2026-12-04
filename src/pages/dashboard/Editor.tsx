@@ -6,7 +6,7 @@ import { kindLabel, blankQuestion, isComplete, getKindMeta, uploadImage } from "
 import { slugify } from "../../lib/format";
 import { copyText, useApi, useTitle } from "../../lib/hooks";
 import { usePreferences } from "../../lib/preferences";
-import { Link } from "../../lib/router";
+import { Link, navigate } from "../../lib/router";
 import QuestionCard from "./QuestionCard";
 import { Topbar, useShell } from "./shell";
 
@@ -24,7 +24,7 @@ export default function Editor({ id }: { id: string }) {
   const [modal, setModal] = useState<"publish" | "success" | "close" | "pick" | null>(null);
   const [tick, setTick] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
   const [templateSaveName, setTemplateSaveName] = useState("");
   const [templateSaveSlug, setTemplateSaveSlug] = useState("");
@@ -32,7 +32,6 @@ export default function Editor({ id }: { id: string }) {
   const [templateSaveVisibility, setTemplateSaveVisibility] = useState<"public" | "private">("private");
   const [templateSaveBusy, setTemplateSaveBusy] = useState(false);
   const [templateSaveError, setTemplateSaveError] = useState<string | null>(null);
-  const [previewIndex, setPreviewIndex] = useState(0);
   const [durationText, setDurationText] = useState("45");
   const [attemptsText, setAttemptsText] = useState("");
 
@@ -252,6 +251,18 @@ export default function Editor({ id }: { id: string }) {
     }
   }
 
+  async function openPreview() {
+    if (saveState === "dirty") {
+      setPreviewBusy(true);
+      try {
+        await save();
+      } finally {
+        setPreviewBusy(false);
+      }
+    }
+    navigate(`/preview/${id}`);
+  }
+
   const saveLabel =
     saveState === "saving" ? t("Menyimpan...", "Saving...") : saveState === "dirty" ? t("Belum tersimpan", "Unsaved") : saveState === "error" ? t("Gagal menyimpan", "Save failed") : t("Tersimpan", "Saved");
 
@@ -275,9 +286,10 @@ export default function Editor({ id }: { id: string }) {
           className="btn btn-outline topbar-icon-btn"
           aria-label={t("Preview ulangan", "Preview exam")}
           title={t("Preview", "Preview")}
-          onClick={() => { setPreviewIndex(0); setPreviewOpen(true); }}
+          disabled={previewBusy}
+          onClick={() => void openPreview()}
         >
-          <Icon name="eye" size={16} /> <span className="hide-sm">{t("Preview", "Preview")}</span>
+          <Icon name="eye" size={16} /> <span className="hide-sm">{previewBusy ? t("Menyiapkan...", "Opening...") : t("Preview", "Preview")}</span>
         </button>
         <button
           type="button"
@@ -518,15 +530,6 @@ export default function Editor({ id }: { id: string }) {
         </div>
       </div>
 
-      {previewOpen && (
-        <ExamPreview
-          exam={exam}
-          index={previewIndex}
-          onIndexChange={setPreviewIndex}
-          onClose={() => setPreviewOpen(false)}
-        />
-      )}
-
       {templateSaveOpen && (
         <Modal icon="file" title={t("Simpan ulangan sebagai template", "Save exam as template")} description={t("Soal, jawaban benar, bobot, dan rubrik pada editor saat ini akan disalin menjadi template yang bisa digunakan kembali.", "Questions, answer keys, points, and rubrics in the editor will be copied into a reusable template.")} onClose={() => !templateSaveBusy && setTemplateSaveOpen(false)} footer={<><button className="btn btn-outline" onClick={() => setTemplateSaveOpen(false)} disabled={templateSaveBusy}>{t("Batal", "Cancel")}</button><button className="btn btn-primary" form="save-template-form" type="submit" disabled={templateSaveBusy}>{templateSaveBusy ? t("Menyimpan…", "Saving…") : t("Simpan template", "Save template")}</button></>}>
           <form id="save-template-form" className="template-form" onSubmit={saveCurrentAsTemplate}>
@@ -592,80 +595,6 @@ export default function Editor({ id }: { id: string }) {
         </Modal>
       )}
     </>
-  );
-}
-
-function ExamPreview({
-  exam,
-  index,
-  onIndexChange,
-  onClose,
-}: {
-  exam: Exam;
-  index: number;
-  onIndexChange: (index: number) => void;
-  onClose: () => void;
-}) {
-  const { t } = usePreferences();
-  const questions = exam.questions;
-  const question = questions[Math.min(Math.max(0, index), Math.max(questions.length - 1, 0))];
-  return (
-    <Modal
-      icon="file"
-      title={t("Preview ulangan", "Exam preview")}
-      description={t("Pratinjau ini memakai perubahan editor saat ini. Jawaban tidak disimpan dan ulangan tidak dipublikasikan.", "This preview uses your current editor changes. Answers are not saved and the exam is not published.")}
-      onClose={onClose}
-      wide
-      footer={
-        <div className="exam-preview-footer">
-          <button className="btn btn-outline" onClick={() => onIndexChange(Math.max(0, index - 1))} disabled={index <= 0}>{t("Sebelumnya", "Previous")}</button>
-          <span>{questions.length ? `${t("Soal", "Question")} ${index + 1} ${t("dari", "of")} ${questions.length}` : t("Belum ada soal", "No questions yet")}</span>
-          <button className="btn btn-primary" onClick={() => onIndexChange(Math.min(questions.length - 1, index + 1))} disabled={index >= questions.length - 1}>{t("Berikutnya", "Next")}</button>
-        </div>
-      }
-    >
-      <div className="exam-preview">
-        <div className="exam-preview-header">
-          {exam.bannerUrl && <img src={exam.bannerUrl} alt={t("Banner ulangan", "Exam banner")} />}
-          <span className="eyebrow">{t("PREVIEW SISWA", "STUDENT PREVIEW")}</span>
-          <h2>{exam.title || t("Ulangan tanpa judul", "Untitled exam")}</h2>
-          {exam.instructions?.trim() && <div className="exam-preview-instructions"><strong>{t("Petunjuk pengerjaan", "Instructions")}</strong><p>{exam.instructions}</p></div>}
-          <div className="exam-meta">
-            {exam.className && <span><Icon name="users" size={14} /> {t("Kelas", "Class")} {exam.className}</span>}
-            <span><Icon name="clock" size={14} /> {exam.durationMin} {t("menit", "min")}</span>
-            <span><Icon name="file" size={14} /> {questions.length} {t("soal", "questions")}</span>
-          </div>
-        </div>
-        {questions.length === 0 ? (
-          <div className="empty-state"><h3>{t("Belum ada soal", "No questions yet")}</h3><p>{t("Tambahkan soal untuk melihat pratinjau ulangan.", "Add questions to preview the exam.")}</p></div>
-        ) : question ? (
-          <article className="exam-preview-question" aria-live="polite">
-            <div className="exam-preview-question-top"><span>{t("SOAL", "QUESTION")} {index + 1}</span><span>{kindLabel(question.kind)} · {question.points} {t("poin", "pts")}</span></div>
-            {question.story && <div className="exam-preview-passage">{question.story}</div>}
-            {question.image && <img className="exam-preview-image" src={question.image} alt={t("Gambar pendukung soal", "Question image")} />}
-            <h3>{question.text || t("Teks soal belum ditulis", "Question text not written yet")}</h3>
-            {question.format === "multiple_choice" || question.format === "multiple_select" || question.format === "true_false" ? (
-              <div className="exam-preview-options">
-                {(question.format === "true_false" ? [t("Benar", "True"), t("Salah", "False")] : question.options).map((option, optionIndex) => (
-                  <div key={`${optionIndex}-${option}`} className="exam-preview-option"><span>{question.format === "true_false" ? (optionIndex === 0 ? "B" : "S") : String.fromCharCode(65 + optionIndex)}</span>{option || `${t("Pilihan", "Choice")} ${optionIndex + 1}`}</div>
-                ))}
-              </div>
-            ) : question.format === "matching" ? (
-              <div className="exam-preview-matching">{(question.matchPairs ?? []).map((pair, pairIndex) => <div key={pairIndex}><span>{pair.left || `${t("Pernyataan", "Prompt")} ${pairIndex + 1}`}</span><span className="exam-preview-placeholder">{t("Pilih pasangan…", "Select match…")}</span></div>)}</div>
-            ) : question.format === "ordering" ? (
-              <ol className="exam-preview-ordering">{(question.orderItems ?? []).map((item, itemIndex) => <li key={itemIndex}>{item || `${t("Item", "Item")} ${itemIndex + 1}`}</li>)}</ol>
-            ) : question.format === "essay" ? (
-              <div className="exam-preview-answer-box exam-preview-answer-large">{t("Jawaban uraian…", "Essay answer…")}</div>
-            ) : question.format === "short_answer" || question.format === "fill_blank" || question.format === "numeric" ? (
-              <div className="exam-preview-answer-box">{question.format === "numeric" ? t("Masukkan angka…", "Enter a number…") : t("Tulis jawabanmu…", "Write your answer…")}</div>
-            ) : (
-              <div className="exam-preview-answer-box">{t("Area jawaban murid", "Student answer area")}</div>
-            )}
-          </article>
-        ) : null}
-        {questions.length > 0 && <div className="exam-preview-progress"><span style={{ width: `${((index + 1) / questions.length) * 100}%` }} /></div>}
-      </div>
-    </Modal>
   );
 }
 

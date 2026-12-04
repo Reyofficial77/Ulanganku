@@ -8,6 +8,7 @@ const Login = lazy(() => import("./pages/Login"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const DashboardApp = lazy(() => import("./pages/dashboard/DashboardApp"));
 const PublicExam = lazy(() => import("./pages/PublicExam"));
+const ExamPreview = lazy(() => import("./pages/ExamPreview"));
 const ProCheckout = lazy(() => import("./pages/ProCheckout"));
 const TemplateCatalog = lazy(() => import("./pages/TemplateCatalog"));
 
@@ -16,7 +17,7 @@ const RESERVED = new Set([
   "api", "login", "logout", "auth", "dashboard", "admin", "app", "assets", "static", "public",
   "register", "signup", "signin", "about", "help", "bantuan", "harga", "fitur", "privacy", "terms",
   "robots.txt", "sitemap.xml", "favicon.ico", "index", "ulanganku", "ulangan", "hasil", "settings",
-  "pengaturan", "unlockpro", "template", "404", "undefined", "null",
+  "pengaturan", "unlockpro", "template", "preview", "404", "undefined", "null",
 ]);
 
 function RouteFallback() {
@@ -40,6 +41,7 @@ function Routes() {
   else if (first === "dashboard") page = <DashboardApp segments={segments.slice(1)} />;
   else if (first === "unlockpro" && segments.length === 1) page = <ProCheckout />;
   else if (first === "template" && segments.length <= 2) page = <TemplateCatalog slug={segments[1]} />;
+  else if (first === "preview" && segments.length === 2) page = <ExamPreview id={segments[1]} />;
   else if (segments.length === 1 && !RESERVED.has(first.toLowerCase())) page = <PublicExam slug={first.toLowerCase()} />;
   else page = <NotFound />;
 
