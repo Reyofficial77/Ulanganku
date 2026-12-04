@@ -431,7 +431,6 @@ function Runner({
             <p className="question-text">{question.text}</p>
             <AnswerInput
               question={question}
-              examTitle={exam.title}
               disabled={timeUp || submitting}
               value={answers[question.id]}
               onChange={(value) => choose(question.id, value)}
@@ -478,13 +477,11 @@ function Runner({
 
 export function AnswerInput({
   question,
-  examTitle,
   disabled,
   value,
   onChange,
 }: {
   question: PublicQuestion;
-  examTitle: string;
   disabled: boolean;
   value: AnswerValue | undefined;
   onChange: (value: AnswerValue | undefined) => void;
@@ -493,11 +490,10 @@ export function AnswerInput({
   const shortInputRef = useRef<HTMLInputElement | null>(null);
   const essayInputRef = useRef<HTMLTextAreaElement | null>(null);
   const questionNeedsJava = hasJavanesePrompt(`${question.text} ${question.story ?? ""}`);
-  const examSupportsJava = questionNeedsJava || hasJavanesePrompt(examTitle) || /\b(?:basa|bahasa)\s+jawa\b/i.test(examTitle);
 
   if (["short_answer", "fill_blank", "numeric"].includes(question.format)) {
     const text = typeof value === "string" ? value : "";
-    const showJavaKeyboard = question.format !== "numeric" && examSupportsJava;
+    const showJavaKeyboard = question.format !== "numeric" && questionNeedsJava;
     return (
       <div>
         <input
@@ -517,7 +513,7 @@ export function AnswerInput({
             onChange={(next) => onChange(next)}
             inputRef={shortInputRef}
             maxLength={300}
-            defaultOpen={questionNeedsJava}
+            defaultOpen
             disabled={disabled}
           />
         )}
@@ -530,7 +526,7 @@ export function AnswerInput({
       <div>
         <textarea
           ref={essayInputRef}
-          className={`question-input essay-input ${examSupportsJava ? "java-script-input" : ""}`}
+          className={`question-input essay-input ${questionNeedsJava ? "java-script-input" : ""}`}
           rows={6}
           placeholder={t("Tulis jawabanmu di sini...", "Write your answer here...")}
           aria-label={t("Jawaban uraian", "Essay answer")}
@@ -539,14 +535,14 @@ export function AnswerInput({
           onChange={(event) => onChange(event.target.value)}
         />
         <div className="char-count">{text.length} / 5000</div>
-        {examSupportsJava && (
+        {questionNeedsJava && (
           <JavaneseKeyboard
             value={text}
             onChange={(next) => onChange(next)}
             inputRef={essayInputRef}
             multiline
             maxLength={5000}
-            defaultOpen={questionNeedsJava}
+            defaultOpen
             disabled={disabled}
           />
         )}

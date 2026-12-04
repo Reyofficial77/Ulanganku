@@ -329,7 +329,6 @@ export default function ExamPreview({ id }: { id: string }) {
                   <p className="question-text">{question.text || t("Teks soal belum ditulis", "Question text not written yet")}</p>
                   <AnswerInput
                     question={question}
-                    examTitle={publicExam.title}
                     disabled={false}
                     value={answers[question.id]}
                     onChange={(value) => choose(question.id, value)}
