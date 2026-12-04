@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../components/Icon";
+import JavaneseKeyboard, { hasJavanesePrompt } from "../components/JavaneseKeyboard";
 import { Modal, Spinner } from "../components/ui";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
 import { getFormatLabel } from "../lib/questions";
@@ -428,7 +429,13 @@ function Runner({
             {question.story && <div className="story-box">{question.story}</div>}
             {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
             <p className="question-text">{question.text}</p>
-            <AnswerInput question={question} value={answers[question.id]} onChange={(value) => choose(question.id, value)} />
+            <AnswerInput
+              question={question}
+              examTitle={exam.title}
+              disabled={timeUp || submitting}
+              value={answers[question.id]}
+              onChange={(value) => choose(question.id, value)}
+            />
           </fieldset>
         ))}
       </div>
@@ -469,29 +476,80 @@ function Runner({
   );
 }
 
-function AnswerInput({ question, value, onChange }: { question: PublicQuestion; value: AnswerValue | undefined; onChange: (value: AnswerValue | undefined) => void }) {
+function AnswerInput({
+  question,
+  examTitle,
+  disabled,
+  value,
+  onChange,
+}: {
+  question: PublicQuestion;
+  examTitle: string;
+  disabled: boolean;
+  value: AnswerValue | undefined;
+  onChange: (value: AnswerValue | undefined) => void;
+}) {
   const { t } = usePreferences();
+  const shortInputRef = useRef<HTMLInputElement | null>(null);
+  const essayInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const questionNeedsJava = hasJavanesePrompt(`${question.text} ${question.story ?? ""}`);
+  const examSupportsJava = questionNeedsJava || hasJavanesePrompt(examTitle) || /\b(?:basa|bahasa)\s+jawa\b/i.test(examTitle);
+
   if (["short_answer", "fill_blank", "numeric"].includes(question.format)) {
     const text = typeof value === "string" ? value : "";
+    const showJavaKeyboard = question.format !== "numeric" && examSupportsJava;
     return (
-      <input
-        className="plain-input"
-        placeholder={question.format === "numeric" ? t("Masukkan angka", "Enter a number") : question.format === "fill_blank" ? t("Lengkapi jawaban", "Fill in the blank") : t("Ketik jawabanmu", "Type your answer")}
-        aria-label={getFormatLabel(question.format)}
-        inputMode={question.format === "numeric" ? "decimal" : "text"}
-        maxLength={300}
-        autoComplete="off"
-        value={text}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <div>
+        <input
+          ref={shortInputRef}
+          className={`plain-input ${showJavaKeyboard ? "java-script-input" : ""}`}
+          placeholder={question.format === "numeric" ? t("Masukkan angka", "Enter a number") : question.format === "fill_blank" ? t("Lengkapi jawaban", "Fill in the blank") : t("Ketik jawabanmu", "Type your answer")}
+          aria-label={getFormatLabel(question.format)}
+          inputMode={question.format === "numeric" ? "decimal" : "text"}
+          maxLength={300}
+          autoComplete="off"
+          value={text}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        {showJavaKeyboard && (
+          <JavaneseKeyboard
+            value={text}
+            onChange={(next) => onChange(next)}
+            inputRef={shortInputRef}
+            maxLength={300}
+            defaultOpen={questionNeedsJava}
+            disabled={disabled}
+          />
+        )}
+      </div>
     );
   }
   if (question.format === "essay") {
     const text = typeof value === "string" ? value : "";
     return (
       <div>
-        <textarea className="question-input essay-input" rows={6} placeholder={t("Tulis jawabanmu di sini...", "Write your answer here...")} aria-label={t("Jawaban uraian", "Essay answer")} maxLength={5000} value={text} onChange={(event) => onChange(event.target.value)} />
+        <textarea
+          ref={essayInputRef}
+          className={`question-input essay-input ${examSupportsJava ? "java-script-input" : ""}`}
+          rows={6}
+          placeholder={t("Tulis jawabanmu di sini...", "Write your answer here...")}
+          aria-label={t("Jawaban uraian", "Essay answer")}
+          maxLength={5000}
+          value={text}
+          onChange={(event) => onChange(event.target.value)}
+        />
         <div className="char-count">{text.length} / 5000</div>
+        {examSupportsJava && (
+          <JavaneseKeyboard
+            value={text}
+            onChange={(next) => onChange(next)}
+            inputRef={essayInputRef}
+            multiline
+            maxLength={5000}
+            defaultOpen={questionNeedsJava}
+            disabled={disabled}
+          />
+        )}
       </div>
     );
   }
