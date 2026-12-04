@@ -1083,7 +1083,19 @@ select.select {
   background: var(--bg); display: flex; flex-direction: column; gap: 12px;
 }
 .java-kbd-section { display: flex; flex-direction: column; gap: 6px; }
+.java-kbd-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .java-kbd-heading { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.java-kbd-status { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.java-kbd-tabs { display: inline-flex; gap: 4px; background: var(--surface); padding: 3px; border: 1px solid var(--line-strong); border-radius: 7px; }
+.java-kbd-tab {
+  min-height: 32px; padding: 4px 10px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font-size: 12px; font-weight: 700;
+  transition: background-color .12s, color .12s;
+}
+.java-kbd-tab:hover:not(:disabled) { color: var(--ink); }
+.java-kbd-tab:disabled { opacity: .4; }
+.java-kbd-tab-on { background: var(--brand); color: #fff; }
+.java-kbd-tab-on:hover:not(:disabled) { color: #fff; }
 .java-kbd-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .java-kbd-grid-sandhangan { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .java-kbd-key {
@@ -1091,12 +1103,15 @@ select.select {
   min-height: 46px; padding: 5px 4px;
   border: 1px solid var(--line-strong); border-radius: 7px;
   background: var(--surface); color: var(--ink);
-  transition: border-color .1s, background-color .1s, transform .05s;
+  transition: border-color .1s, background-color .1s, transform .05s, opacity .12s;
 }
 .java-kbd-key:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
 .java-kbd-key:active:not(:disabled) { transform: translateY(1px); }
+.java-kbd-key:disabled { opacity: .42; background: var(--bg); border-color: var(--line); }
 .java-kbd-key-glyph { font-family: "Noto Sans Javanese", "Javanese Text", sans-serif; font-size: 19px; line-height: 1.25; }
 .java-kbd-key-label { font-size: 11px; font-weight: 600; color: var(--muted); line-height: 1.15; text-align: center; }
+.java-kbd-key-pasangan { border-color: var(--brand); background: var(--brand-soft); }
+.java-kbd-key-pasangan .java-kbd-key-label { color: var(--brand); font-weight: 700; }
 .java-kbd-key-accent { border-color: var(--brand); background: var(--brand-soft); }
 .java-kbd-key-accent .java-kbd-key-label { color: var(--brand); font-weight: 700; }
 .java-kbd-controls { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1105,7 +1120,6 @@ select.select {
 .java-kbd-key-danger { border-color: rgba(185, 52, 45, 0.35); color: var(--bad); }
 .java-kbd-key-danger .java-kbd-key-label { color: var(--bad); }
 .java-kbd-key-danger:hover:not(:disabled) { border-color: var(--bad); background: var(--bad-soft); }
-.java-kbd-tip { font-size: 12px; color: var(--muted); line-height: 1.45; }
 @media (max-width: 560px) {
   .java-kbd-panel { padding: 10px; }
   .java-kbd-grid-sandhangan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
