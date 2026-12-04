@@ -14,6 +14,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_BASE_URL = "https://www.myulangan.my.id";
 const AUTH_DIR = join(homedir(), ".ulanganku");
 const AUTH_FILE = join(AUTH_DIR, "mcp-auth.json");
+const PENDING_FILE = join(AUTH_DIR, "mcp-pending.json");
 
 /** Muat .env opsional (misal untuk override ULANGANKU_BASE_URL) tanpa menimpa env yang sudah ada. */
 function loadDotEnv() {
@@ -73,7 +74,7 @@ type PendingLogin = {
   label: string;
 };
 
-let pendingLogin: PendingLogin | null = null;
+type PendingStore = Record<string, PendingLogin>;
 
 class LoginRequiredError extends Error {
   constructor(
@@ -88,17 +89,17 @@ class LoginRequiredError extends Error {
   }
 }
 
-function readAuthStore(): AuthStore {
+function readJsonStore<T extends Record<string, any>>(filePath: string): T {
   try {
-    if (!existsSync(AUTH_FILE)) return {};
-    const parsed = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as AuthStore) : {};
+    if (!existsSync(filePath)) return {} as T;
+    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as T) : ({} as T);
   } catch {
-    return {};
+    return {} as T;
   }
 }
 
-function writeAuthStore(store: AuthStore) {
+function writeJsonStore(filePath: string, store: Record<string, any>) {
   if (!existsSync(AUTH_DIR)) {
     mkdirSync(AUTH_DIR, { recursive: true, mode: 0o700 });
   }
@@ -107,27 +108,52 @@ function writeAuthStore(store: AuthStore) {
   } catch {
     // Abaikan jika OS (Windows) tidak memakai chmod POSIX.
   }
-  writeFileSync(AUTH_FILE, JSON.stringify(store, null, 2), { encoding: "utf8", mode: 0o600 });
+  writeFileSync(filePath, JSON.stringify(store, null, 2), { encoding: "utf8", mode: 0o600 });
 }
 
 function getStoredAuth(baseUrl: string): StoredAuthEntry | null {
-  const store = readAuthStore();
+  const store = readJsonStore<AuthStore>(AUTH_FILE);
   const entry = store[baseUrl];
   if (!entry || typeof entry.token !== "string" || !entry.token.startsWith("ul_mcp_")) return null;
   return entry;
 }
 
 function saveStoredAuth(baseUrl: string, entry: StoredAuthEntry) {
-  const store = readAuthStore();
+  const store = readJsonStore<AuthStore>(AUTH_FILE);
   store[baseUrl] = entry;
-  writeAuthStore(store);
+  writeJsonStore(AUTH_FILE, store);
 }
 
 function clearStoredAuth(baseUrl: string) {
-  const store = readAuthStore();
+  const store = readJsonStore<AuthStore>(AUTH_FILE);
   if (baseUrl in store) {
     delete store[baseUrl];
-    writeAuthStore(store);
+    writeJsonStore(AUTH_FILE, store);
+  }
+}
+
+function getPendingLogin(baseUrl: string): PendingLogin | null {
+  const store = readJsonStore<PendingStore>(PENDING_FILE);
+  const entry = store[baseUrl];
+  if (!entry || typeof entry.requestId !== "string" || typeof entry.pollSecret !== "string") return null;
+  if (Date.now() >= Number(entry.expiresAt ?? 0)) {
+    clearPendingLogin(baseUrl);
+    return null;
+  }
+  return entry;
+}
+
+function savePendingLogin(baseUrl: string, pending: PendingLogin) {
+  const store = readJsonStore<PendingStore>(PENDING_FILE);
+  store[baseUrl] = pending;
+  writeJsonStore(PENDING_FILE, store);
+}
+
+function clearPendingLogin(baseUrl: string) {
+  const store = readJsonStore<PendingStore>(PENDING_FILE);
+  if (baseUrl in store) {
+    delete store[baseUrl];
+    writeJsonStore(PENDING_FILE, store);
   }
 }
 
@@ -163,21 +189,24 @@ async function rawHttp<T = any>(
 }
 
 async function startGoogleLogin(label = "AI Agent (MCP)"): Promise<PendingLogin> {
+  const baseUrl = getBaseUrl();
   const { status, data } = await rawHttp("/api/mcp/auth/start", { method: "POST", body: {} });
   if (status < 200 || status >= 300 || !data?.requestId || !data?.pollSecret || !data?.loginUrl) {
     throw new HttpError(status || 502, data?.error || "Gagal memulai sesi login Google MCP.");
   }
-  pendingLogin = {
+  const pending: PendingLogin = {
     requestId: String(data.requestId),
     pollSecret: String(data.pollSecret),
     loginUrl: String(data.loginUrl),
     expiresAt: Date.now() + Number(data.expiresInSeconds ?? 600) * 1000,
     label,
   };
-  return pendingLogin;
+  savePendingLogin(baseUrl, pending);
+  return pending;
 }
 
 async function pollPendingLogin(pending: PendingLogin): Promise<{ status: "pending" | "approved" | "expired"; entry?: StoredAuthEntry }> {
+  const baseUrl = getBaseUrl();
   const { status, data } = await rawHttp("/api/mcp/auth/poll", {
     method: "POST",
     body: {
@@ -197,15 +226,15 @@ async function pollPendingLogin(pending: PendingLogin): Promise<{ status: "pendi
       },
       savedAt: new Date().toISOString(),
     };
-    saveStoredAuth(getBaseUrl(), entry);
-    pendingLogin = null;
+    saveStoredAuth(baseUrl, entry);
+    clearPendingLogin(baseUrl);
     return { status: "approved", entry };
   }
   if (status === 200 && data?.status === "pending") {
     return { status: "pending" };
   }
   if (status === 410 || data?.status === "expired" || data?.status === "consumed") {
-    pendingLogin = null;
+    clearPendingLogin(baseUrl);
     return { status: "expired" };
   }
   throw new HttpError(status || 502, data?.error || "Gagal memeriksa status login Google MCP.");
@@ -216,11 +245,12 @@ async function ensureLoggedIn(): Promise<StoredAuthEntry> {
   const stored = getStoredAuth(baseUrl);
   if (stored) return stored;
 
-  if (pendingLogin && Date.now() < pendingLogin.expiresAt) {
-    const polled = await pollPendingLogin(pendingLogin);
+  const pending = getPendingLogin(baseUrl);
+  if (pending) {
+    const polled = await pollPendingLogin(pending);
     if (polled.status === "approved" && polled.entry) return polled.entry;
-    if (polled.status === "pending" && pendingLogin) {
-      throw new LoginRequiredError(pendingLogin.loginUrl, true);
+    if (polled.status === "pending") {
+      throw new LoginRequiredError(pending.loginUrl, true);
     }
   }
 
@@ -441,7 +471,7 @@ server.tool(
           await rawHttp("/api/mcp/auth/revoke", { method: "POST", body: {}, token: existing.token }).catch(() => {});
           clearStoredAuth(baseUrl);
         }
-        pendingLogin = null;
+        clearPendingLogin(baseUrl);
       }
 
       const started = await startGoogleLogin(label);
@@ -472,7 +502,8 @@ server.tool(
       if (existing) {
         return okResult({ status: "approved", site: baseUrl, user: existing.user });
       }
-      if (!pendingLogin || Date.now() >= pendingLogin.expiresAt) {
+      const pending = getPendingLogin(baseUrl);
+      if (!pending) {
         const started = await startGoogleLogin();
         return okResult({
           status: "pending",
@@ -484,7 +515,7 @@ server.tool(
 
       const deadline = Date.now() + waitSeconds * 1000;
       while (true) {
-        const polled = await pollPendingLogin(pendingLogin);
+        const polled = await pollPendingLogin(pending);
         if (polled.status === "approved" && polled.entry) {
           return okResult({
             status: "approved",
@@ -506,7 +537,7 @@ server.tool(
           return okResult({
             status: "pending",
             site: baseUrl,
-            loginUrl: pendingLogin.loginUrl,
+            loginUrl: pending.loginUrl,
             message: "Pengguna belum menyelesaikan login Google di browser. Pastikan pengguna sudah mengklik Izinkan/Masuk di browser, lalu panggil complete_login lagi.",
           });
         }
@@ -548,7 +579,7 @@ server.tool(
         await rawHttp("/api/mcp/auth/revoke", { method: "POST", body: {}, token: existing.token }).catch(() => {});
         clearStoredAuth(baseUrl);
       }
-      pendingLogin = null;
+      clearPendingLogin(baseUrl);
       return okResult({
         ok: true,
         site: baseUrl,
