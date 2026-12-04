@@ -427,6 +427,7 @@ server.resource(
           "",
           "## Soal Berbasis Cerita / Bacaan",
           "- Isi field `story` dengan teks bacaan lengkap dan set `kind: 'story'`.",
+          "- `story` mendukung format Markdown (tebal, miring, daftar, kutipan, serta **tabel Markdown** `| Kolom 1 | Kolom 2 |\\n| --- | --- |\\n| ... | ... |`) yang akan dirender sebagai tabel HTML rapi untuk siswa.",
           "- `format` tetap menentukan bentuk jawaban (misal `kind: 'story'`, `format: 'multiple_choice'`).",
           "",
           "## Batasan",

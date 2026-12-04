@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../components/Icon";
+import MarkdownContent from "../components/MarkdownContent";
 import { Modal, Spinner } from "../components/ui";
 import {
   api,
@@ -324,7 +325,7 @@ export default function ExamPreview({ id }: { id: string }) {
                       {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
                     </span>
                   </div>
-                  {question.story && <div className="story-box">{question.story}</div>}
+                  {question.story && <div className="story-box"><MarkdownContent content={question.story} /></div>}
                   {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
                   <p className="question-text">{question.text || t("Teks soal belum ditulis", "Question text not written yet")}</p>
                   <AnswerInput

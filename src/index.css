@@ -1169,3 +1169,31 @@ select.select {
   .preview-banner-actions { width: 100%; }
   .preview-banner-actions > * { flex: 1; justify-content: center; }
 }
+
+/* ---------- Markdown & Tabel Soal Cerita ---------- */
+.story-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.story-field-head small { font-weight: 500; color: var(--muted); }
+.story-field-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.story-preview-box { margin-bottom: 0; min-height: 120px; }
+.md-content { white-space: normal; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.7; }
+.md-content > :first-child { margin-top: 0; }
+.md-content > :last-child { margin-bottom: 0; }
+.md-content p { margin: 0 0 10px; }
+.md-content h3, .md-content h4, .md-content h5 { margin: 12px 0 6px; font-weight: 800; color: var(--ink); line-height: 1.35; }
+.md-content h3 { font-size: 16px; }
+.md-content h4 { font-size: 15px; }
+.md-content h5 { font-size: 14px; }
+.md-content ul, .md-content ol { margin: 0 0 10px; padding-left: 20px; }
+.md-content li + li { margin-top: 3px; }
+.md-content blockquote { margin: 0 0 10px; padding: 6px 12px; border-left: 3px solid var(--brand); background: var(--surface); color: var(--muted); border-radius: 0 6px 6px 0; }
+.md-content code { padding: 1px 5px; border-radius: 4px; background: var(--surface); border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }
+.md-content .md-code-block { position: relative; margin: 10px 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); overflow-x: auto; }
+.md-content .md-code-block code { padding: 0; border: 0; background: transparent; display: block; white-space: pre; font-size: 13px; line-height: 1.55; }
+.md-content .md-code-language { display: block; margin-bottom: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.md-content hr { border: 0; border-top: 1px solid var(--line-strong); margin: 12px 0; }
+.md-content a { color: var(--brand); text-decoration: underline; }
+.md-table-wrap { width: 100%; overflow-x: auto; margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
+.md-table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.md-table thead th { background: var(--bg); color: var(--ink); font-weight: 700; text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+.md-table tbody td { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--ink); vertical-align: top; }
+.md-table tbody tr:hover td { background: color-mix(in srgb, var(--brand) 6%, var(--surface)); }

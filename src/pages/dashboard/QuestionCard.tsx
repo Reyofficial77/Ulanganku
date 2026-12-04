@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
+import MarkdownContent from "../../components/MarkdownContent";
 import { usePreferences } from "../../lib/preferences";
 import {
   FORMAT_LABEL,
@@ -29,8 +30,16 @@ const letter = (i: number) => String.fromCharCode(65 + i);
 
 export default function QuestionCard({ question, index, locked, active, canRemove, onChange, onRemove, onFocus }: Props) {
   const { t } = usePreferences();
+  const [storyPreview, setStoryPreview] = useState(false);
   const set = (changes: Partial<Question>) => onChange({ ...question, ...changes });
   const n = index + 1;
+
+  function insertSampleTable() {
+    const template = "| Kolom 1 | Kolom 2 | Kolom 3 |\n| --- | --- | --- |\n| Isi 1 | Isi 2 | Isi 3 |";
+    const base = question.story.trimEnd();
+    const next = base ? `${base}\n\n${template}` : template;
+    set({ story: next.slice(0, 6000) });
+  }
 
   return (
     <article id={`q-${question.id}`} className={`question-card ${active ? "question-card-active" : ""}`} onFocus={onFocus}>
@@ -93,18 +102,43 @@ export default function QuestionCard({ question, index, locked, active, canRemov
 
       <div className="question-body">
         {hasStory(question.kind) && (
-          <label className="field">
-            <span>{t("Teks cerita / bacaan", "Story / reading passage")}</span>
-            <textarea
-              className="question-input story-input"
-              rows={5}
-              placeholder={t("Tulis cerita atau bacaan yang menjadi dasar soal...", "Write the story or passage for this question...")}
-              readOnly={locked}
-              maxLength={6000}
-              value={question.story}
-              onChange={(event) => set({ story: event.target.value })}
-            />
-          </label>
+          <div className="field">
+            <div className="story-field-head">
+              <span>
+                {t("Teks cerita / bacaan", "Story / reading passage")}{" "}
+                <small>({t("mendukung Markdown & tabel", "supports Markdown & tables")})</small>
+              </span>
+              <div className="story-field-actions">
+                {!locked && !storyPreview && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={insertSampleTable}>
+                    + {t("Sisipkan tabel", "Insert table")}
+                  </button>
+                )}
+                {question.story.trim().length > 0 && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setStoryPreview((prev) => !prev)}>
+                    <Icon name={storyPreview ? "edit" : "eye"} size={14} />{" "}
+                    {storyPreview ? t("Edit", "Edit") : t("Pratinjau", "Preview")}
+                  </button>
+                )}
+              </div>
+            </div>
+            {storyPreview ? (
+              <div className="story-box story-preview-box">
+                <MarkdownContent content={question.story} />
+              </div>
+            ) : (
+              <textarea
+                className="question-input story-input"
+                rows={5}
+                aria-label={`${t("Teks cerita soal", "Story passage for question")} ${n}`}
+                placeholder={t("Tulis cerita, bacaan, atau tabel Markdown (| Kolom 1 | Kolom 2 |)...", "Write a story, reading passage, or Markdown table (| Col 1 | Col 2 |)...")}
+                readOnly={locked}
+                maxLength={6000}
+                value={question.story}
+                onChange={(event) => set({ story: event.target.value })}
+              />
+            )}
+          </div>
         )}
 
         {hasImage(question.kind) && <ImageField question={question} locked={locked} onChange={(image) => set({ image })} />}

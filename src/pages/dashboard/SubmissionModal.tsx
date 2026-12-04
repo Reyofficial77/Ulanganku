@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
+import MarkdownContent from "../../components/MarkdownContent";
 import { Modal, Spinner } from "../../components/ui";
 import { api, type SubmissionDetail } from "../../lib/api";
 import { formatNumber } from "../../lib/format";
@@ -175,7 +176,7 @@ export default function SubmissionModal({
                 {result.status !== "blank" && result.status !== "pending" ? ` · ${formatNumber(result.earned)}/${result.max}` : ""}
               </em>
             </div>
-            {question.story && <div className="story-box">{question.story}</div>}
+            {question.story && <div className="story-box"><MarkdownContent content={question.story} /></div>}
             {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
             <p className="question-text">{question.text}</p>
 
