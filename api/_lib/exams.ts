@@ -212,7 +212,7 @@ export function sanitizeAnswers(input: unknown, questions: Question[]): Answers 
         if (ranks.every((n) => Number.isInteger(n) && n >= -1 && n < size) && ranks.some((n) => n >= 0)) out[q.id] = ranks;
       }
     } else if (typeof value === "string") {
-      const maxLength = q.format === "essay" ? 5000 : q.format === "matching" || q.format === "ordering" ? 3000 : 300;
+      const maxLength = q.format === "essay" ? 5000 : q.format === "matching" ? 3000 : 300;
       const text = value.slice(0, maxLength).trim();
       if (text) out[q.id] = text;
     }
@@ -291,8 +291,13 @@ function correctObjectiveAnswer(question: Question, answer: AnswerValue): boolea
   if (question.format === "matching") {
     if (typeof answer !== "string") return false;
     try {
-      const selected = JSON.parse(answer) as Record<string, string>;
-      return (question.matchPairs ?? []).every((pair) => normalizeText(selected[pair.left] ?? "") === normalizeText(pair.right));
+      const selected = JSON.parse(answer);
+      if (!selected || typeof selected !== "object" || Array.isArray(selected)) return false;
+      const map = selected as Record<string, unknown>;
+      return (question.matchPairs ?? []).every((pair) => {
+        if (!Object.hasOwn(map, pair.left) || typeof map[pair.left] !== "string") return false;
+        return normalizeText(map[pair.left] as string) === normalizeText(pair.right);
+      });
     } catch { return false; }
   }
   if (question.format === "ordering") {

@@ -66,15 +66,15 @@ export async function requireUser(req: VercelRequest): Promise<SessionUser> {
 export function assertSameOrigin(req: VercelRequest) {
   const method = (req.method ?? "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
-  const origin = req.headers.origin;
-  if (!origin) return;
+  const sourceHeader = req.headers.origin || req.headers.referer;
+  if (!sourceHeader) return;
   const allowedHosts = [req.headers["x-forwarded-host"], req.headers.host]
     .flatMap((value) => String(value ?? "").split(","))
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
   try {
-    const originHost = new URL(String(origin)).host.toLowerCase();
-    if (!allowedHosts.includes(originHost)) throw new Error();
+    const sourceHost = new URL(String(sourceHeader)).host.toLowerCase();
+    if (!allowedHosts.includes(sourceHost)) throw new Error();
   } catch {
     throw new HttpError(403, "Origin tidak diizinkan.");
   }

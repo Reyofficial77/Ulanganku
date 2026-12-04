@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, randomBytes } from "node:crypto";
 import { q } from "./_lib/db.js";
-import { HttpError, getIp, getOrigin, json, maskIp, parseCookies, safeNext, serializeCookie } from "./_lib/http.js";
+import { HttpError, getIp, getOrigin, json, maskIp, parseCookies, safeEqual, safeNext, serializeCookie } from "./_lib/http.js";
 import {
   SESSION_COOKIE,
   STATE_COOKIE,
@@ -89,7 +89,18 @@ function isDirectLogoutRequest(req: VercelRequest) {
 }
 
 function handleLogoutWithoutSession(req: VercelRequest, res: VercelResponse) {
-  // Logout must not depend on JWT verification, SESSION_SECRET, or database availability.
+  // Logout must not depend on JWT verification, SESSION_SECRET, or database availability,
+  // but still verifies same-origin to prevent Logout CSRF.
+  try {
+    assertSameOrigin(req);
+  } catch {
+    res.statusCode = 403;
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.end(JSON.stringify({ error: "Origin tidak diizinkan." }));
+    return;
+  }
   const proto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
   const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0].trim().toLowerCase();
   const secure = proto ? proto === "https" : !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
@@ -101,6 +112,7 @@ function handleLogoutWithoutSession(req: VercelRequest, res: VercelResponse) {
   res.statusCode = 200;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.end(JSON.stringify({ ok: true }));
 }
 
@@ -112,10 +124,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (fatal) {
     console.error("fatal:", fatal);
     if (!res.headersSent) {
-      const message = fatal instanceof Error ? fatal.message : String(fatal);
       res.statusCode = 500;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
-      res.end(JSON.stringify({ error: "Terjadi kesalahan server.", detail: message.slice(0, 200) }));
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.end(JSON.stringify({ error: "Terjadi kesalahan server." }));
     }
   }
 }
@@ -129,11 +142,16 @@ async function handle(req: VercelRequest, res: VercelResponse) {
     const forwarded = url.searchParams.get("__p");
     url.searchParams.delete("__p");
     const rawPath = forwarded !== null ? `/api/${forwarded}` : url.pathname;
-    const segs = rawPath
-      .replace(/^\/api\/?/, "")
-      .split("/")
-      .filter(Boolean)
-      .map(decodeURIComponent);
+    let segs: string[];
+    try {
+      segs = rawPath
+        .replace(/^\/api\/?/, "")
+        .split("/")
+        .filter(Boolean)
+        .map(decodeURIComponent);
+    } catch {
+      throw new HttpError(400, "URL tidak valid.");
+    }
     const ctx: Ctx = {
       req,
       res,
@@ -167,6 +185,31 @@ const CHAT_WINDOW_MS = 60_000;
 const CHAT_MAX_REQUESTS = 15;
 const CHAT_SCOPE_REPLY = "Maaf, saya hanya bisa membantu hal yang berkaitan dengan platform Ulanganku, seperti login, dashboard, pembuatan dan pengelolaan ujian, template, hasil, serta fitur PRO. Silakan tanyakan hal yang berkaitan dengan Ulanganku ya.";
 const chatRequestCounts = new Map<string, { count: number; resetAt: number }>();
+const ipBuckets = new Map<string, { count: number; resetAt: number }>();
+
+/** Pembatas permintaan generik per IP dan nama bucket (sliding window 1 menit). */
+function checkIpRateLimit(bucket: string, ip: string, maxRequests: number, windowMs = 60_000): boolean {
+  const now = Date.now();
+  if (ipBuckets.size > 1000) {
+    for (const [key, entry] of ipBuckets) if (entry.resetAt <= now) ipBuckets.delete(key);
+  }
+  const key = `${bucket}:${ip || "unknown"}`;
+  const entry = ipBuckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    ipBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxRequests) return false;
+  entry.count += 1;
+  return true;
+}
+
+function assertIpRateLimit(ctx: Ctx, bucket: string, maxRequests: number, message = "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.") {
+  if (!checkIpRateLimit(bucket, getIp(ctx.req), maxRequests)) {
+    ctx.res.setHeader("Retry-After", "60");
+    throw new HttpError(429, message);
+  }
+}
 
 /** Batas pesan per IP: CHAT_MAX_REQUESTS per CHAT_WINDOW_MS. */
 function checkChatRateLimit(ip: string): boolean {
@@ -384,15 +427,14 @@ async function route(ctx: Ctx) {
   if (a === "auth") return authRoutes(ctx);
 
   if (a === "health" && method === "GET") {
-    const started = Date.now();
-    let db: Record<string, unknown>;
+    let dbOk = false;
     try {
-      const [meta] = await q("SELECT version FROM schema_meta WHERE id = 1");
-      db = { ok: true, schemaVersion: meta ? Number(meta.version) : null, ms: Date.now() - started };
+      await q("SELECT 1");
+      dbOk = true;
     } catch (error) {
-      db = { ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "error" };
+      console.error("Health check DB error:", error);
     }
-    return json(res, 200, { ok: true, node: process.version, region: process.env.VERCEL_REGION ?? null, db });
+    return json(res, dbOk ? 200 : 503, { ok: dbOk, db: { ok: dbOk } });
   }
 
   if (a === "me" && method === "GET") {
@@ -465,7 +507,7 @@ async function route(ctx: Ctx) {
       if (c === "publish" && method === "POST") return publishExam(ctx, b, user.id);
       if (c === "close" && method === "POST") {
         await loadExam(b, user.id);
-        await q("UPDATE exams SET status = 'closed', updated_at = now() WHERE id = $1", [b]);
+        await q("UPDATE exams SET status = 'closed', updated_at = now() WHERE id = $1 AND owner_id = $2", [b, user.id]);
         return json(res, 200, { exam: await loadExam(b, user.id) });
       }
       if (c === "results" && method === "GET") return results(ctx, b, user.id);
@@ -532,7 +574,7 @@ async function authRoutes(ctx: Ctx) {
     const code = ctx.url.searchParams.get("code");
     const clearState = serializeCookie(STATE_COOKIE, "", { maxAge: 0, secure });
 
-    if (ctx.url.searchParams.get("error") || !code || !state || !expectedState || state !== expectedState) {
+    if (ctx.url.searchParams.get("error") || !code || !state || !expectedState || !safeEqual(state, expectedState)) {
       res.setHeader("Set-Cookie", clearState);
       return res.redirect(302, "/login?error=oauth");
     }
@@ -572,6 +614,7 @@ async function authRoutes(ctx: Ctx) {
 
   // WebView menukar kode sekali pakai (dari deep link) + nonce miliknya menjadi sesi login.
   if (segs[1] === "app-exchange" && method === "POST") {
+    assertIpRateLimit(ctx, "app-exchange", 10, "Terlalu banyak percobaan login. Tunggu satu menit lalu coba lagi.");
     const code = String(ctx.body.code ?? "");
     const nonce = String(ctx.body.nonce ?? "");
     if (!/^[0-9a-f]{48}$/.test(code) || !NONCE_RE.test(nonce)) {
@@ -582,7 +625,7 @@ async function authRoutes(ctx: Ctx) {
       "DELETE FROM login_codes WHERE code_hash = $1 AND expires_at > now() RETURNING user_id, nonce_hash",
       [sha256(code)],
     );
-    if (!rows[0] || rows[0].nonce_hash !== sha256(nonce)) {
+    if (!rows[0] || !safeEqual(String(rows[0].nonce_hash ?? ""), sha256(nonce))) {
       throw new HttpError(401, "Kode login kedaluwarsa atau tidak cocok. Silakan masuk lagi.");
     }
     const users = await q("SELECT id, email, name, picture FROM users WHERE id = $1", [rows[0].user_id]);
@@ -776,6 +819,7 @@ async function serveImage(ctx: Ctx, id: string) {
   res.setHeader("Content-Type", rows[0].mime);
   res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
   res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
   res.send(Buffer.from(rows[0].data, "base64"));
 }
 
@@ -1094,8 +1138,8 @@ async function gradeEssays(ctx: Ctx, examId: string, submissionId: string, userI
   const result = gradeSubmission(exam.questions, (row.answers ?? {}) as Answers, grades);
   const updated = await q(
     `UPDATE submissions SET grades = $1::jsonb, score = $2, correct = $3, total = $4, pending = $5
-     WHERE id = $6 RETURNING *`,
-    [JSON.stringify(grades), result.score, result.correct, result.total, result.pending, submissionId],
+     WHERE id = $6 AND exam_id = $7 RETURNING *`,
+    [JSON.stringify(grades), result.score, result.correct, result.total, result.pending, submissionId, examId],
   );
   return json(ctx.res, 200, detailPayload(exam, updated[0]));
 }
@@ -1243,6 +1287,7 @@ async function latestSubmission(examId: string, deviceId: string) {
 }
 
 async function gradeAiSubmission(ctx: Ctx, slug: string) {
+  assertIpRateLimit(ctx, "public-grade-ai", 10, "Terlalu banyak permintaan penilaian AI. Tunggu sebentar lalu coba lagi.");
   const { body, res } = ctx;
   const row = await loadPublic(slug);
   const deviceId = deviceIdOf(body);
@@ -1271,6 +1316,7 @@ async function publicRoutes(ctx: Ctx) {
   }
 
   if (action === "start" && method === "POST") {
+    assertIpRateLimit(ctx, "public-start", 30);
     const row = await loadPublic(slug);
     const deviceId = deviceIdOf(body);
     const reply = (submission: Record<string, any>) =>
@@ -1326,17 +1372,22 @@ async function publicRoutes(ctx: Ctx) {
     }
 
     const incoming = sanitizeAnswers(body.answers, questions);
+    const deadline = new Date(submission.started_at).getTime() + Number(row.duration_min) * 60_000 + 90_000;
 
     if (action === "save") {
-      await q("UPDATE submissions SET answers = $1::jsonb, last_activity = now() WHERE id = $2", [
+      if (Date.now() > deadline) {
+        throw new HttpError(409, "Waktu pengerjaan sudah habis. Silakan kumpulkan jawaban.");
+      }
+      await q("UPDATE submissions SET answers = $1::jsonb, last_activity = now() WHERE id = $2 AND status = 'working'", [
         JSON.stringify(incoming),
         submission.id,
       ]);
       return json(res, 200, { ok: true, serverNow: new Date().toISOString() });
     }
 
+    assertIpRateLimit(ctx, "public-submit", 20);
+
     // Submit: jawaban terakhir dari klien hanya dipakai bila masih dalam batas waktu (+90 detik toleransi).
-    const deadline = new Date(submission.started_at).getTime() + Number(row.duration_min) * 60_000 + 90_000;
     const answers = Date.now() <= deadline ? incoming : sanitizeAnswers(submission.answers, questions);
     const result = gradeSubmission(questions, answers);
     const updated = await q(

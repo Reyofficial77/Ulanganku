@@ -169,9 +169,15 @@ export async function deleteTemplate(userId: string, id: string) {
   return { ok: true };
 }
 
+const IMAGE_QUOTA = 400;
+
 async function cloneQuestionImages(questions: Question[], userId: string): Promise<Question[]> {
   const imageIds = [...new Set(questions.map((question) => question.image?.replace("/api/img/", "")).filter((value): value is string => Boolean(value)))];
   if (!imageIds.length) return questions;
+  const [count] = await q("SELECT count(*)::int AS n FROM images WHERE owner_id = $1", [userId]);
+  if (Number(count?.n ?? 0) + imageIds.length > IMAGE_QUOTA) {
+    throw new HttpError(400, "Batas jumlah gambar tercapai.");
+  }
   const placeholders = imageIds.map((_, index) => `$${index + 1}`).join(", ");
   const rows = await q(`SELECT id, mime, data, size FROM images WHERE id::text IN (${placeholders})`, imageIds);
   const byId = new Map(rows.map((row: any) => [String(row.id), row]));

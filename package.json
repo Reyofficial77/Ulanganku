@@ -7,15 +7,19 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "mcp:build": "tsc -p mcp/tsconfig.json",
+    "mcp:start": "node mcp/dist/mcp/server.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^1.2.0",
     "jose": "^6.2.12",
     "mammoth": "^1.13.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "unpdf": "^2.1.0"
+    "unpdf": "^2.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

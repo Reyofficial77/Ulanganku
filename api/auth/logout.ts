@@ -8,7 +8,28 @@ export default function logoutHandler(req: VercelRequest, res: VercelResponse) {
   if ((req.method ?? "GET").toUpperCase() !== "POST") {
     res.setHeader("Allow", "POST");
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     return res.status(405).json({ error: "Metode tidak diizinkan." });
+  }
+
+  const sourceHeader = req.headers.origin || req.headers.referer;
+  if (sourceHeader) {
+    const allowedHosts = [req.headers["x-forwarded-host"], req.headers.host]
+      .flatMap((value) => String(value ?? "").split(","))
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean);
+    try {
+      const sourceHost = new URL(String(sourceHeader)).host.toLowerCase();
+      if (!allowedHosts.includes(sourceHost)) {
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        return res.status(403).json({ error: "Origin tidak diizinkan." });
+      }
+    } catch {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.status(403).json({ error: "Origin tidak diizinkan." });
+    }
   }
 
   const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "")

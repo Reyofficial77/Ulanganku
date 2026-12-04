@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 
 export class HttpError extends Error {
@@ -9,23 +10,38 @@ export class HttpError extends Error {
   }
 }
 
+/** Perbandingan string konstan-waktu (aman dari timing attack). */
+export function safeEqual(a: string, b: string): boolean {
+  const hashA = createHash("sha256").update(a).digest();
+  const hashB = createHash("sha256").update(b).digest();
+  return timingSafeEqual(hashA, hashB);
+}
+
 export function json(res: VercelResponse, status: number, data: unknown) {
   res.status(status);
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.send(JSON.stringify(data));
 }
 
+const VALID_HOST_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+
 /** Origin saat ini, mengikuti domain tempat aplikasi diakses. */
 export function getOrigin(req: VercelRequest): string {
-  const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim();
-  const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0].trim();
+  const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
+  const rawHost = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0].trim();
+  const host = VALID_HOST_RE.test(rawHost) ? rawHost : String(req.headers.host ?? "localhost").split(",")[0].trim();
   const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
-  const proto = forwardedProto || (isLocal ? "http" : "https");
+  const proto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : (isLocal ? "http" : "https");
   return `${proto}://${host}`;
 }
 
 export function getIp(req: VercelRequest): string {
+  const vercelIp = String(req.headers["x-vercel-forwarded-for"] ?? "").split(",")[0].trim();
+  if (vercelIp) return vercelIp;
+  const realIp = String(req.headers["x-real-ip"] ?? "").split(",")[0].trim();
+  if (realIp) return realIp;
   const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim();
   return forwarded || req.socket?.remoteAddress || "";
 }
@@ -49,7 +65,13 @@ export function parseCookies(req: VercelRequest): Record<string, string> {
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
     if (index < 0) continue;
-    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+    const key = part.slice(0, index).trim();
+    const rawVal = part.slice(index + 1).trim();
+    try {
+      out[key] = decodeURIComponent(rawVal);
+    } catch {
+      out[key] = rawVal;
+    }
   }
   return out;
 }
