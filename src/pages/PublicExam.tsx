@@ -78,7 +78,7 @@ export default function PublicExam({ slug }: { slug: string }) {
         "--brand": brand.accent,
         "--brand-fill": brand.accent,
         "--brand-hover": `color-mix(in srgb, ${brand.accent} 85%, black)`,
-        "--brand-soft": `color-mix(in srgb, ${brand.accent} 12%, white)`,
+        "--brand-soft": `color-mix(in srgb, ${brand.accent} 16%, var(--surface))`,
       } as CSSProperties)
     : undefined;
 

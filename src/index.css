@@ -55,6 +55,9 @@
 :root[data-theme="dark"] .modal-backdrop,
 :root[data-theme="dark"] .sidebar-backdrop { background: rgba(4, 8, 16, .68); }
 :root[data-theme="dark"] .toast { background: #1e293b; color: #f8fafc; border: 1px solid var(--line-strong); }
+:root[data-theme="dark"] .java-kbd-key-pasangan .java-kbd-key-label,
+:root[data-theme="dark"] .java-kbd-key-accent .java-kbd-key-label,
+:root[data-theme="dark"] .java-kbd-badge { color: color-mix(in srgb, var(--brand) 55%, #ffffff); }
 
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -1089,7 +1092,7 @@ select.select {
 .java-kbd-tabs { display: inline-flex; gap: 4px; background: var(--surface); padding: 3px; border: 1px solid var(--line-strong); border-radius: 7px; }
 .java-kbd-tab {
   min-height: 32px; padding: 4px 10px; border: 0; border-radius: 5px;
-  background: transparent; color: var(--muted); font-size: 12px; font-weight: 700;
+  background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1.4;
   transition: background-color .12s, color .12s;
 }
 .java-kbd-tab:hover:not(:disabled) { color: var(--ink); }
@@ -1105,14 +1108,30 @@ select.select {
   background: var(--surface); color: var(--ink);
   transition: border-color .1s, background-color .1s, transform .05s, opacity .12s;
 }
-.java-kbd-key:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
+.java-kbd-key:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 18%, var(--surface));
+  color: var(--ink);
+}
 .java-kbd-key:active:not(:disabled) { transform: translateY(1px); }
 .java-kbd-key:disabled { opacity: .42; background: var(--bg); border-color: var(--line); }
-.java-kbd-key-glyph { font-family: "Noto Sans Javanese", "Javanese Text", sans-serif; font-size: 19px; line-height: 1.25; }
+.java-kbd-key-glyph {
+  font-family: "Noto Sans Javanese", "Javanese Text", sans-serif;
+  font-size: 19px; line-height: 1.45; color: var(--ink);
+}
 .java-kbd-key-label { font-size: 11px; font-weight: 600; color: var(--muted); line-height: 1.15; text-align: center; }
-.java-kbd-key-pasangan { border-color: var(--brand); background: var(--brand-soft); }
+.java-kbd-key-pasangan {
+  min-height: 54px; padding: 6px 4px;
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 18%, var(--surface));
+  color: var(--ink);
+}
 .java-kbd-key-pasangan .java-kbd-key-label { color: var(--brand); font-weight: 700; }
-.java-kbd-key-accent { border-color: var(--brand); background: var(--brand-soft); }
+.java-kbd-key-accent {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 18%, var(--surface));
+  color: var(--ink);
+}
 .java-kbd-key-accent .java-kbd-key-label { color: var(--brand); font-weight: 700; }
 .java-kbd-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 .java-kbd-key-ctl { flex: 0 1 auto; min-width: 68px; min-height: 44px; padding: 6px 10px; flex-direction: row; gap: 6px; }
