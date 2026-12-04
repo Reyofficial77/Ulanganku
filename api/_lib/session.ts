@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { q } from "./db.js";
 import { HttpError, parseCookies, serializeCookie } from "./http.js";
 
 export const SESSION_COOKIE = "ulanganku_session";
@@ -39,7 +41,40 @@ export function clearSessionCookie(secure: boolean) {
   return serializeCookie(SESSION_COOKIE, "", { maxAge: 0, secure });
 }
 
+export function extractMcpBearerToken(req: VercelRequest): string | null {
+  const auth = String(req.headers.authorization ?? "").trim();
+  const match = /^Bearer\s+(ul_mcp_[0-9a-f]{64})$/i.exec(auth);
+  return match ? match[1].toLowerCase() : null;
+}
+
 export async function getSession(req: VercelRequest): Promise<SessionUser | null> {
+  const authHeader = String(req.headers.authorization ?? "").trim();
+  if (/^Bearer\s+/i.test(authHeader)) {
+    const mcpToken = extractMcpBearerToken(req);
+    if (!mcpToken) return null;
+    try {
+      const tokenHash = createHash("sha256").update(mcpToken).digest("hex");
+      const rows = await q(
+        `SELECT u.id, u.email, u.name, u.picture, t.id AS token_id
+         FROM mcp_tokens t
+         JOIN users u ON u.id = t.user_id
+         WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
+         LIMIT 1`,
+        [tokenHash],
+      );
+      if (!rows[0]) return null;
+      q("UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1", [rows[0].token_id]).catch(() => {});
+      return {
+        id: String(rows[0].id),
+        email: String(rows[0].email ?? ""),
+        name: String(rows[0].name ?? ""),
+        picture: rows[0].picture ? String(rows[0].picture) : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
   try {

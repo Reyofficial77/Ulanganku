@@ -8,6 +8,7 @@ import {
   assertSameOrigin,
   clearSessionCookie,
   createSessionCookie,
+  extractMcpBearerToken,
   getSession,
   requireUser,
   setCookie,
@@ -66,6 +67,23 @@ a{display:block;padding:13px;border-radius:8px;background:#1b78c8;color:#fff;fon
 <body><main><h1>Login berhasil</h1><p>Membuka aplikasi Ulanganku. Jika tidak terbuka otomatis, tekan tombol di bawah.</p>
 <a href="${link}">Buka aplikasi Ulanganku</a></main>
 <script>setTimeout(function(){location.href=${JSON.stringify(deepLink).replace(/</g, "\\u003c")}},300)</script></body></html>`;
+}
+
+/** Halaman konfirmasi browser setelah login Google untuk MCP AI Agent. */
+function mcpReturnPage(email: string, name: string, ok: boolean) {
+  const safeEmail = escapeHtml(email);
+  const safeName = escapeHtml(name || email);
+  const title = ok ? "AI Agent Terhubung - Ulanganku" : "Tautan Login Kedaluwarsa - Ulanganku";
+  const body = ok
+    ? `<h1>Akun Google terhubung</h1><p>Akun <strong>${safeName}</strong> (${safeEmail}) sekarang tersambung ke AI Agent (MCP Ulanganku). Anda dapat menutup tab ini dan kembali ke AI Agent untuk mulai membuat ulangan.</p>`
+    : `<h1>Tautan tidak berlaku atau kedaluwarsa</h1><p>Permintaan login MCP sudah kedaluwarsa atau telah digunakan. Silakan minta tautan login baru melalui AI Agent Anda.</p>`;
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>${title}</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f8fb;font-family:system-ui,sans-serif;color:#0f1b2d}
+main{width:min(420px,90vw);padding:28px;border:1px solid #e2e7ee;border-radius:12px;background:#fff;text-align:center}
+h1{font-size:20px;margin:0 0 10px}p{color:#5c6b80;font-size:14px;line-height:1.6;margin:0}</style></head>
+<body><main>${body}</main></body></html>`;
 }
 
 // Jangan biarkan promise yang gagal di mana pun mematikan seluruh fungsi (berujung 500 tanpa pesan).
@@ -425,6 +443,7 @@ async function route(ctx: Ctx) {
   const [a, b, c, d] = segs;
 
   if (a === "auth") return authRoutes(ctx);
+  if (a === "mcp" && b === "auth") return mcpAuthRoutes(ctx);
 
   if (a === "health" && method === "GET") {
     let dbOk = false;
@@ -586,6 +605,27 @@ async function authRoutes(ctx: Ctx) {
          ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, picture = EXCLUDED.picture`,
         [profile.id, profile.email, profile.name, profile.picture],
       );
+      if (appNonce && appNonce.startsWith("mcp:")) {
+        const mcpReqId = appNonce.slice(4);
+        let approved = false;
+        if (/^[0-9a-f]{32}$/.test(mcpReqId)) {
+          const updated = await q(
+            `UPDATE mcp_auth_requests
+             SET status = 'approved', user_id = $1
+             WHERE id = $2 AND status = 'pending' AND expires_at > now()
+             RETURNING id`,
+            [profile.id, mcpReqId],
+          );
+          approved = Boolean(updated[0]);
+        }
+        res.setHeader("Set-Cookie", clearState);
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+        res.status(approved ? 200 : 410);
+        return res.send(mcpReturnPage(profile.email, profile.name, approved));
+      }
       if (appNonce && NONCE_RE.test(appNonce)) {
         // Alur aplikasi: jangan set sesi di browser eksternal, beri kode sekali pakai untuk WebView.
         const oneTimeCode = randomBytes(24).toString("hex");
@@ -637,6 +677,114 @@ async function authRoutes(ctx: Ctx) {
 
   if (segs[1] === "logout" && method === "POST") {
     res.setHeader("Set-Cookie", clearSessionCookie(secure));
+    return json(res, 200, { ok: true });
+  }
+
+  throw new HttpError(404, "Endpoint tidak ditemukan.");
+}
+
+/* ----------------------------- MCP OAuth ------------------------------- */
+
+async function mcpAuthRoutes(ctx: Ctx) {
+  const { segs, method, res, secure, origin } = ctx;
+  const action = segs[2];
+
+  if (action === "start" && method === "POST") {
+    assertIpRateLimit(ctx, "mcp-auth-start", 20);
+    await q("DELETE FROM mcp_auth_requests WHERE expires_at < now()");
+    const requestId = randomBytes(16).toString("hex");
+    const pollSecret = randomBytes(32).toString("hex");
+    await q(
+      `INSERT INTO mcp_auth_requests (id, poll_secret_hash, expires_at)
+       VALUES ($1, $2, now() + interval '10 minutes')`,
+      [requestId, sha256(pollSecret)],
+    );
+    return json(res, 200, {
+      requestId,
+      pollSecret,
+      loginUrl: `${origin}/api/mcp/auth/login?req=${requestId}`,
+      expiresInSeconds: 600,
+    });
+  }
+
+  if (action === "login" && method === "GET") {
+    assertIpRateLimit(ctx, "mcp-auth-login", 30);
+    const reqId = ctx.url.searchParams.get("req") ?? "";
+    const rows = /^[0-9a-f]{32}$/.test(reqId)
+      ? await q(
+          "SELECT id FROM mcp_auth_requests WHERE id = $1 AND status = 'pending' AND expires_at > now() LIMIT 1",
+          [reqId],
+        )
+      : [];
+    if (!rows[0]) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+      res.status(410);
+      return res.send(mcpReturnPage("", "", false));
+    }
+    const state = randomBytes(24).toString("hex");
+    res.setHeader("Set-Cookie", serializeCookie(STATE_COOKIE, `${state}|/dashboard|mcp:${reqId}`, { maxAge: 600, secure }));
+    return res.redirect(302, buildAuthUrl(`${origin}/api/auth/google/callback`, state));
+  }
+
+  if (action === "poll" && method === "POST") {
+    assertIpRateLimit(ctx, "mcp-auth-poll", 60);
+    const requestId = String(ctx.body.requestId ?? "");
+    const pollSecret = String(ctx.body.pollSecret ?? "");
+    const label = String(ctx.body.label ?? "AI Agent (MCP)").trim().slice(0, 80) || "AI Agent (MCP)";
+    if (!/^[0-9a-f]{32}$/.test(requestId) || !/^[0-9a-f]{64}$/.test(pollSecret)) {
+      throw new HttpError(400, "Parameter polling login MCP tidak valid.");
+    }
+    const rows = await q(
+      "SELECT id, poll_secret_hash, status, user_id FROM mcp_auth_requests WHERE id = $1 AND expires_at > now() LIMIT 1",
+      [requestId],
+    );
+    if (!rows[0]) {
+      return json(res, 410, { status: "expired", error: "Sesi login MCP kedaluwarsa. Mulai ulang login." });
+    }
+    if (!safeEqual(String(rows[0].poll_secret_hash ?? ""), sha256(pollSecret))) {
+      throw new HttpError(401, "Kredensial polling tidak valid.");
+    }
+    if (rows[0].status === "pending") {
+      return json(res, 200, { status: "pending" });
+    }
+    if (rows[0].status === "approved") {
+      const consumed = await q(
+        "UPDATE mcp_auth_requests SET status = 'consumed' WHERE id = $1 AND status = 'approved' RETURNING user_id",
+        [requestId],
+      );
+      if (!consumed[0] || !consumed[0].user_id) {
+        return json(res, 410, { status: "consumed", error: "Sesi login sudah digunakan." });
+      }
+      const rawToken = `ul_mcp_${randomBytes(32).toString("hex")}`;
+      await q("INSERT INTO mcp_tokens (token_hash, user_id, label) VALUES ($1, $2, $3)", [
+        sha256(rawToken),
+        consumed[0].user_id,
+        label,
+      ]);
+      const users = await q("SELECT id, email, name, picture FROM users WHERE id = $1 LIMIT 1", [consumed[0].user_id]);
+      const u = users[0];
+      if (!u) throw new HttpError(401, "Akun tidak ditemukan.");
+      return json(res, 200, {
+        status: "approved",
+        token: rawToken,
+        user: {
+          id: String(u.id),
+          email: String(u.email),
+          name: String(u.name),
+          picture: u.picture ? String(u.picture) : null,
+        },
+      });
+    }
+    return json(res, 410, { status: "expired", error: "Sesi login sudah tidak berlaku." });
+  }
+
+  if (action === "revoke" && method === "POST") {
+    const token = extractMcpBearerToken(ctx.req);
+    if (!token) throw new HttpError(401, "Token MCP tidak valid.");
+    await q("UPDATE mcp_tokens SET revoked_at = now() WHERE token_hash = $1", [sha256(token)]);
     return json(res, 200, { ok: true });
   }
 
@@ -837,26 +985,49 @@ async function loadExam(id: string, userId: string) {
 }
 
 async function createExam(ctx: Ctx, userId: string) {
-  const title = String(ctx.body.title ?? "").trim().slice(0, 120) || "Ulangan tanpa judul";
-  const starter: Question[] = [
-    {
-      id: randomBytes(6).toString("hex"),
-      kind: "multiple_choice",
-      format: "multiple_choice",
-      text: "",
-      story: "",
-      image: null,
-      options: ["", "", "", ""],
-      correctIndex: 0,
-      acceptedAnswers: [],
-      explanation: "",
-      rubric: "",
-      points: 1,
-    },
-  ];
+  const body = ctx.body;
+  const title = String(body.title ?? "").trim().slice(0, 120) || "Ulangan tanpa judul";
+  const className = String(body.className ?? "").trim().slice(0, 40);
+  const instructions = String(body.instructions ?? "").trim().slice(0, 2000);
+  const durationMin = body.durationMin !== undefined ? Number(body.durationMin) : 45;
+  if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600) {
+    throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
+  }
+  const shuffle = typeof body.shuffle === "boolean" ? body.shuffle : false;
+  const showScore = typeof body.showScore === "boolean" ? body.showScore : true;
+  const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : false;
+  const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 0;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
+    throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
+  }
+
+  let questions: Question[];
+  if (Array.isArray(body.questions) && body.questions.length > 0) {
+    questions = sanitizeQuestions(body.questions);
+    await assertOwnImages(questions, userId);
+  } else {
+    questions = [
+      {
+        id: randomBytes(6).toString("hex"),
+        kind: "multiple_choice",
+        format: "multiple_choice",
+        text: "",
+        story: "",
+        image: null,
+        options: ["", "", "", ""],
+        correctIndex: 0,
+        acceptedAnswers: [],
+        explanation: "",
+        rubric: "",
+        points: 1,
+      },
+    ];
+  }
+
   const rows = await q(
-    `INSERT INTO exams (owner_id, title, questions) VALUES ($1, $2, $3::jsonb) RETURNING *`,
-    [userId, title, JSON.stringify(starter)],
+    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, questions)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) RETURNING *`,
+    [userId, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions)],
   );
   return json(ctx.res, 201, { exam: { ...toExam(rows[0]), participants: 0 } });
 }

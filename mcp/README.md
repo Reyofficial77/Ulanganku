@@ -1,12 +1,30 @@
 # Ulanganku MCP Server
 
-Model Context Protocol (MCP) server agar AI Agent (Antigravity, Claude Desktop, Cursor, VS Code, dll.) dapat tersambung langsung ke proyek **Ulanganku** untuk membuat, mengedit, dan menerbitkan soal ulangan secara terstruktur.
+Model Context Protocol (MCP) server agar AI Agent (Antigravity, Claude Desktop, Cursor, VS Code, dll.) dapat tersambung ke situs **Ulanganku** (`https://www.myulangan.my.id`), meminta pengguna login melalui akun Google-nya, lalu langsung membuat, mengedit, dan menerbitkan soal ulangan ke dashboard akun tersebut.
 
-## Fitur Tools
+**Tidak perlu `DATABASE_URL` atau konfigurasi akun manual.**
 
+## Alur Koneksi & Login Google
+
+1. Sambungkan AI Agent ke `ulanganku-mcp`.
+2. Saat pengguna meminta AI Agent membuat/melihat ulangan, jika belum tersambung, MCP server otomatis membuat permintaan login Google dan mengembalikan `loginUrl`.
+3. AI Agent menampilkan tautan `loginUrl` kepada pengguna. Pengguna cukup membuka tautan tersebut di browser dan memilih **akun Google** yang ulangannya ingin disimpan.
+4. AI Agent memanggil `complete_login` (atau mengulangi tool tadi), token disimpan aman di `~/.ulanganku/mcp-auth.json`, dan ulangan langsung masuk ke dashboard situs asli!
+
+## Daftar Tools (14 Tools)
+
+### Autentikasi Google
 | Tool | Fungsi |
 |---|---|
-| `list_exams` | Melihat daftar ulangan milik guru |
+| `login_google` | Memulai login akun Google dan mengembalikan `loginUrl` (gunakan `force=true` untuk ganti akun) |
+| `complete_login` | Menunggu konfirmasi login Google dari browser dan menyimpan sesi akun |
+| `whoami` | Melihat akun Google Ulanganku yang sedang tersambung |
+| `logout_google` | Mencabut token MCP saat ini agar bisa berganti akun Google |
+
+### Pengelolaan Ulangan & Soal
+| Tool | Fungsi |
+|---|---|
+| `list_exams` | Melihat daftar ulangan milik akun Google yang sedang login |
 | `get_exam` | Membaca detail & seluruh soal dari satu ulangan |
 | `create_exam` | Membuat draf ulangan baru beserta soal (mendukung 9 format + soal cerita) |
 | `add_questions` | Menambahkan soal baru ke ulangan yang sudah ada |
@@ -17,7 +35,7 @@ Model Context Protocol (MCP) server agar AI Agent (Antigravity, Claude Desktop, 
 | `list_templates` | Mencari template ulangan bawaan maupun pribadi |
 | `create_exam_from_template` | Membuat draf ulangan dari template |
 
-Resource: `ulanganku://question-schema` (panduan skema 9 format soal).
+Resource: `ulanganku://question-schema` (panduan skema 9 format soal dan alur autentikasi).
 
 ## Cara Menjalankan & Menghubungkan
 
@@ -27,15 +45,7 @@ Resource: `ulanganku://question-schema` (panduan skema 9 format soal).
 pnpm run mcp:build
 ```
 
-### 2. Atur Environment Variable
-
-Pastikan file `.env` di root proyek (atau blok `env` di konfigurasi MCP client) memiliki:
-
-- `DATABASE_URL` — URL koneksi Neon PostgreSQL
-- `ULANGANKU_USER_EMAIL` (atau `ULANGANKU_USER_ID`) — email akun Google guru yang sudah pernah login ke Ulanganku
-- `ULANGANKU_BASE_URL` *(opsional)* — domain produksi untuk URL publik saat `publish_exam`
-
-### 3. Konfigurasi di MCP Client (Claude Desktop / Cursor / Antigravity)
+### 2. Konfigurasi di MCP Client (Claude Desktop / Cursor / Antigravity)
 
 ```json
 {
@@ -44,19 +54,16 @@ Pastikan file `.env` di root proyek (atau blok `env` di konfigurasi MCP client) 
       "command": "node",
       "args": [
         "C:/Users/ASUS VIVOBOOK/Documents/ulanganku_work/mcp/dist/mcp/server.js"
-      ],
-      "env": {
-        "DATABASE_URL": "postgresql://...",
-        "ULANGANKU_USER_EMAIL": "guru@contoh.com",
-        "ULANGANKU_BASE_URL": "https://ulanganku.vercel.app"
-      }
+      ]
     }
   }
 }
 ```
 
+*(Opsional: tambahkan `"env": { "ULANGANKU_BASE_URL": "https://www.myulangan.my.id" }` jika ingin mengarahkan ke domain custom/staging lain.)*
+
 ## Keamanan
 
-- **Scoping Akun Ketat**: Setiap query dan mutasi dibatasi pada `owner_id` dari akun yang dikonfigurasi (`ULANGANKU_USER_EMAIL` / `ULANGANKU_USER_ID`) — mencegah akses lintas akun (IDOR/BOLA).
-- **Validasi Identik dengan API Web**: Seluruh soal melewati `sanitizeQuestions()`, `publishProblem()`, dan `validateSlug()` dari `api/_lib/exams.ts`.
-- **Kunci Integritas Peserta**: Soal tidak dapat diubah/dihapus jika sudah ada murid yang mulai mengerjakan (`participants > 0`).
+- **Google OAuth + PKCE-style Poll Secret**: Login diotorisasi langsung di browser melalui Google OAuth resmi Ulanganku (`https://www.myulangan.my.id/api/auth/google/callback`), lalu ditukar dengan token Bearer (`ul_mcp_...`) bertingkat hash SHA-256 di tabel `mcp_tokens` (berlaku 90 hari, dapat dicabut kapan saja via `logout_google`).
+- **Scoping Akun Ketat**: Setiap endpoint API (`/api/exams`, `/api/templates`) memvalidasi sesi token ke pemilik akun (`owner_id`) — tidak ada akses lintas akun.
+- **Penyimpanan Lokal Aman**: Token disimpan per-domain di `~/.ulanganku/mcp-auth.json` (`0600`).

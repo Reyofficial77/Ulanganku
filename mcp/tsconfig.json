@@ -12,11 +12,7 @@
   },
   "include": [
     "./server.ts",
-    "../api/_lib/db.ts",
     "../api/_lib/exams.ts",
-    "../api/_lib/http.ts",
-    "../api/_lib/templates.ts",
-    "../api/_lib/template-seeds.ts",
-    "../api/_lib/template-question-seeds.ts"
+    "../api/_lib/http.ts"
   ]
 }

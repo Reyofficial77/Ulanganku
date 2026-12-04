@@ -148,4 +148,26 @@ CREATE TABLE IF NOT EXISTS pro_ai_settings (
 );
 CREATE INDEX IF NOT EXISTS ai_generation_owner_idx ON ai_generation_jobs (owner_id, created_at DESC);
 
+-- MCP OAuth login requests and long-lived Bearer tokens for AI Agents.
+CREATE TABLE IF NOT EXISTS mcp_auth_requests (
+    id TEXT PRIMARY KEY,
+    poll_secret_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'consumed')),
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label TEXT NOT NULL DEFAULT 'AI Agent (MCP)',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '90 days'),
+    revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id, created_at DESC);
+
 -- API akan mengisi template bawaan (24 template) dan mengelola schema_meta otomatis.

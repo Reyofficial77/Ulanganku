@@ -1,30 +1,21 @@
 #!/usr/bin/env node
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { q } from "../api/_lib/db.js";
-import {
-  FORMATS,
-  KINDS,
-  SUMMARY_SQL,
-  publishProblem,
-  sanitizeQuestions,
-  toExam,
-  toSummary,
-  validateSlug,
-  type Question,
-} from "../api/_lib/exams.js";
+import { FORMATS, KINDS, sanitizeQuestions, type Question } from "../api/_lib/exams.js";
 import { HttpError } from "../api/_lib/http.js";
-import { listTemplates, useTemplate } from "../api/_lib/templates.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_BASE_URL = "https://www.myulangan.my.id";
+const AUTH_DIR = join(homedir(), ".ulanganku");
+const AUTH_FILE = join(AUTH_DIR, "mcp-auth.json");
 
-/** Muat .env dari root proyek tanpa menimpa environment variable yang sudah disetel. */
+/** Muat .env opsional (misal untuk override ULANGANKU_BASE_URL) tanpa menimpa env yang sudah ada. */
 function loadDotEnv() {
   const candidates = [
     resolve(process.cwd(), ".env"),
@@ -54,70 +45,206 @@ function loadDotEnv() {
 
 loadDotEnv();
 
-type Owner = { id: string; email: string; name: string };
+function getBaseUrl(): string {
+  const raw = process.env.ULANGANKU_BASE_URL?.trim() || DEFAULT_BASE_URL;
+  return raw.replace(/\/+$/, "");
+}
 
-let cachedOwner: Owner | null = null;
+type StoredUser = {
+  id: string;
+  email: string;
+  name: string;
+  picture?: string | null;
+};
 
-/**
- * Resolusi akun guru pemilik ulangan dari environment variable.
- * Seluruh operasi MCP dibatasi secara ketat pada owner_id ini agar tidak terjadi akses lintas-akun.
- */
-async function resolveOwner(): Promise<Owner> {
-  if (cachedOwner) return cachedOwner;
-  const userId = process.env.ULANGANKU_USER_ID?.trim();
-  const userEmail = process.env.ULANGANKU_USER_EMAIL?.trim().toLowerCase();
+type StoredAuthEntry = {
+  token: string;
+  user: StoredUser;
+  savedAt: string;
+};
 
-  if (!userId && !userEmail) {
-    throw new Error(
-      "ULANGANKU_USER_EMAIL atau ULANGANKU_USER_ID belum diatur di .env / konfigurasi MCP. " +
-        "Atur salah satunya ke akun guru yang sudah pernah login ke Ulanganku.",
+type AuthStore = Record<string, StoredAuthEntry>;
+
+type PendingLogin = {
+  requestId: string;
+  pollSecret: string;
+  loginUrl: string;
+  expiresAt: number;
+  label: string;
+};
+
+let pendingLogin: PendingLogin | null = null;
+
+class LoginRequiredError extends Error {
+  constructor(
+    public loginUrl: string,
+    public alreadyPending: boolean,
+  ) {
+    super(
+      alreadyPending
+        ? "Login Google belum diselesaikan di browser."
+        : "Akun Google Ulanganku belum terhubung.",
     );
   }
+}
 
-  const rows = userId
-    ? await q("SELECT id, email, name FROM users WHERE id = $1 LIMIT 1", [userId])
-    : await q("SELECT id, email, name FROM users WHERE lower(email) = $1 LIMIT 1", [userEmail]);
-
-  if (!rows[0]) {
-    throw new Error(
-      `Akun guru (${userId ? `id=${userId}` : `email=${userEmail}`}) tidak ditemukan di database Ulanganku. ` +
-        "Pastikan akun tersebut sudah pernah login minimal sekali di aplikasi web Ulanganku.",
-    );
+function readAuthStore(): AuthStore {
+  try {
+    if (!existsSync(AUTH_FILE)) return {};
+    const parsed = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as AuthStore) : {};
+  } catch {
+    return {};
   }
+}
 
-  cachedOwner = {
-    id: String(rows[0].id),
-    email: String(rows[0].email),
-    name: String(rows[0].name),
+function writeAuthStore(store: AuthStore) {
+  if (!existsSync(AUTH_DIR)) {
+    mkdirSync(AUTH_DIR, { recursive: true, mode: 0o700 });
+  }
+  try {
+    chmodSync(AUTH_DIR, 0o700);
+  } catch {
+    // Abaikan jika OS (Windows) tidak memakai chmod POSIX.
+  }
+  writeFileSync(AUTH_FILE, JSON.stringify(store, null, 2), { encoding: "utf8", mode: 0o600 });
+}
+
+function getStoredAuth(baseUrl: string): StoredAuthEntry | null {
+  const store = readAuthStore();
+  const entry = store[baseUrl];
+  if (!entry || typeof entry.token !== "string" || !entry.token.startsWith("ul_mcp_")) return null;
+  return entry;
+}
+
+function saveStoredAuth(baseUrl: string, entry: StoredAuthEntry) {
+  const store = readAuthStore();
+  store[baseUrl] = entry;
+  writeAuthStore(store);
+}
+
+function clearStoredAuth(baseUrl: string) {
+  const store = readAuthStore();
+  if (baseUrl in store) {
+    delete store[baseUrl];
+    writeAuthStore(store);
+  }
+}
+
+async function rawHttp<T = any>(
+  path: string,
+  options: { method?: string; body?: unknown; token?: string | null; timeoutMs?: number } = {},
+): Promise<{ status: number; data: T }> {
+  const baseUrl = getBaseUrl();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 20_000);
+  try {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data: any = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: text.slice(0, 300) };
+    }
+    return { status: response.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function startGoogleLogin(label = "AI Agent (MCP)"): Promise<PendingLogin> {
+  const { status, data } = await rawHttp("/api/mcp/auth/start", { method: "POST", body: {} });
+  if (status < 200 || status >= 300 || !data?.requestId || !data?.pollSecret || !data?.loginUrl) {
+    throw new HttpError(status || 502, data?.error || "Gagal memulai sesi login Google MCP.");
+  }
+  pendingLogin = {
+    requestId: String(data.requestId),
+    pollSecret: String(data.pollSecret),
+    loginUrl: String(data.loginUrl),
+    expiresAt: Date.now() + Number(data.expiresInSeconds ?? 600) * 1000,
+    label,
   };
-  return cachedOwner;
+  return pendingLogin;
 }
 
-async function loadOwnedExam(examId: string, ownerId: string) {
-  if (!UUID_RE.test(examId)) throw new HttpError(404, "ID ulangan tidak valid.");
-  const rows = await q(
-    `SELECT e.*, (SELECT count(*)::int FROM submissions s WHERE s.exam_id = e.id) AS participants_n
-     FROM exams e WHERE e.id = $1 AND e.owner_id = $2`,
-    [examId, ownerId],
-  );
-  if (!rows[0]) throw new HttpError(404, "Ulangan tidak ditemukan atau bukan milik akun ini.");
-  return { ...toExam(rows[0]), participants: Number(rows[0].participants_n) };
-}
-
-async function assertOwnImages(questions: Question[], ownerId: string) {
-  const ids = [
-    ...new Set(
-      questions
-        .map((question) => question.image?.replace("/api/img/", "").toLowerCase())
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  if (ids.length === 0) return;
-  const placeholders = ids.map((_, i) => `$${i + 2}`).join(", ");
-  const rows = await q(`SELECT id FROM images WHERE owner_id = $1 AND id::text IN (${placeholders})`, [ownerId, ...ids]);
-  if (rows.length !== ids.length) {
-    throw new HttpError(400, "Ada gambar soal yang tidak ditemukan atau bukan milik akun ini.");
+async function pollPendingLogin(pending: PendingLogin): Promise<{ status: "pending" | "approved" | "expired"; entry?: StoredAuthEntry }> {
+  const { status, data } = await rawHttp("/api/mcp/auth/poll", {
+    method: "POST",
+    body: {
+      requestId: pending.requestId,
+      pollSecret: pending.pollSecret,
+      label: pending.label,
+    },
+  });
+  if (status === 200 && data?.status === "approved" && data?.token && data?.user) {
+    const entry: StoredAuthEntry = {
+      token: String(data.token),
+      user: {
+        id: String(data.user.id),
+        email: String(data.user.email),
+        name: String(data.user.name),
+        picture: data.user.picture ? String(data.user.picture) : null,
+      },
+      savedAt: new Date().toISOString(),
+    };
+    saveStoredAuth(getBaseUrl(), entry);
+    pendingLogin = null;
+    return { status: "approved", entry };
   }
+  if (status === 200 && data?.status === "pending") {
+    return { status: "pending" };
+  }
+  if (status === 410 || data?.status === "expired" || data?.status === "consumed") {
+    pendingLogin = null;
+    return { status: "expired" };
+  }
+  throw new HttpError(status || 502, data?.error || "Gagal memeriksa status login Google MCP.");
+}
+
+async function ensureLoggedIn(): Promise<StoredAuthEntry> {
+  const baseUrl = getBaseUrl();
+  const stored = getStoredAuth(baseUrl);
+  if (stored) return stored;
+
+  if (pendingLogin && Date.now() < pendingLogin.expiresAt) {
+    const polled = await pollPendingLogin(pendingLogin);
+    if (polled.status === "approved" && polled.entry) return polled.entry;
+    if (polled.status === "pending" && pendingLogin) {
+      throw new LoginRequiredError(pendingLogin.loginUrl, true);
+    }
+  }
+
+  const started = await startGoogleLogin();
+  throw new LoginRequiredError(started.loginUrl, false);
+}
+
+async function authedApi<T = any>(
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<{ data: T; user: StoredUser }> {
+  const baseUrl = getBaseUrl();
+  const auth = await ensureLoggedIn();
+  const res = await rawHttp<T & { error?: string }>(path, { ...options, token: auth.token });
+
+  if (res.status === 401) {
+    clearStoredAuth(baseUrl);
+    const started = await startGoogleLogin();
+    throw new LoginRequiredError(started.loginUrl, false);
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw new HttpError(res.status, res.data?.error || `Permintaan API gagal (HTTP ${res.status}).`);
+  }
+  return { data: res.data, user: auth.user };
 }
 
 const MatchPairSchema = z.object({
@@ -199,6 +326,28 @@ function okResult(data: unknown) {
 }
 
 function errResult(error: unknown) {
+  if (error instanceof LoginRequiredError) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(
+            {
+              actionRequired: "GOOGLE_LOGIN",
+              message: error.alreadyPending
+                ? "Pengguna belum menyelesaikan login Google. Minta pengguna membuka tautan berikut dan masuk dengan akun Google Ulanganku yang diinginkan, lalu panggil tool `complete_login` (atau ulangi tool ini)."
+                : "Untuk menyimpan ulangan ke akun Google pengguna, minta pengguna membuka tautan login berikut di browser dan memilih akun Google-nya, lalu panggil tool `complete_login` (atau ulangi tool ini).",
+              loginUrl: error.loginUrl,
+              site: getBaseUrl(),
+            },
+            null,
+            2,
+          ),
+        },
+      ],
+    };
+  }
   const message =
     error instanceof HttpError
       ? `[HTTP ${error.status}] ${error.message}`
@@ -213,7 +362,7 @@ function errResult(error: unknown) {
 
 const server = new McpServer({
   name: "ulanganku-mcp",
-  version: "1.0.0",
+  version: "1.1.0",
 });
 
 server.resource(
@@ -231,7 +380,11 @@ server.resource(
         text: [
           "# Skema Soal Ulanganku",
           "",
-          "Setiap soal harus menggunakan salah satu `format` berikut:",
+          "## Alur Autentikasi Akun Google",
+          "- Jika belum login, tool apa pun akan mengembalikan `loginUrl`. Tampilkan `loginUrl` kepada pengguna agar ia login dengan akun Google yang diinginkan, lalu panggil `complete_login` atau ulangi tool.",
+          "- Gunakan `whoami` untuk mengecek akun Google yang sedang tersambung, atau `logout_google` untuk berganti akun.",
+          "",
+          "## Format Soal (9 Tipe Jawaban)",
           "- `multiple_choice`: `options` (2-8 string), `correctIndex` (integer 0..N-1).",
           "- `multiple_select`: `options` (2-8 string), `correctIndices` (array integer unik 0..N-1, minimal 1).",
           "- `true_false`: `correctIndex` (0 = Benar, 1 = Salah). `options` otomatis diisi `['Benar', 'Salah']`.",
@@ -256,25 +409,177 @@ server.resource(
   }),
 );
 
+/* ------------------------- Auth Tools (Google OAuth) ------------------------- */
+
+server.tool(
+  "login_google",
+  "Memulai login akun Google Ulanganku agar AI Agent dapat menyimpan soal ke dashboard pengguna. Mengembalikan tautan loginUrl untuk dibuka oleh pengguna.",
+  {
+    force: z.boolean().default(false).describe("Set true untuk mengganti akun / meminta tautan login baru"),
+    label: z.string().max(80).default("AI Agent (MCP)").describe("Nama perangkat/agent yang tersambung"),
+  },
+  async ({ force, label }) => {
+    try {
+      const baseUrl = getBaseUrl();
+      if (!force) {
+        const existing = getStoredAuth(baseUrl);
+        if (existing) {
+          const check = await rawHttp<{ user: StoredUser | null }>("/api/me", { token: existing.token });
+          if (check.status === 200 && check.data?.user) {
+            return okResult({
+              alreadyLoggedIn: true,
+              site: baseUrl,
+              user: check.data.user,
+              message: `Sudah tersambung ke akun Google ${check.data.user.email}. Gunakan force=true atau logout_google jika ingin ganti akun.`,
+            });
+          }
+          clearStoredAuth(baseUrl);
+        }
+      } else {
+        const existing = getStoredAuth(baseUrl);
+        if (existing) {
+          await rawHttp("/api/mcp/auth/revoke", { method: "POST", body: {}, token: existing.token }).catch(() => {});
+          clearStoredAuth(baseUrl);
+        }
+        pendingLogin = null;
+      }
+
+      const started = await startGoogleLogin(label);
+      return okResult({
+        status: "pending",
+        site: baseUrl,
+        loginUrl: started.loginUrl,
+        expiresInSeconds: Math.max(1, Math.round((started.expiresAt - Date.now()) / 1000)),
+        instruction:
+          "Minta pengguna membuka loginUrl di browser dan memilih akun Google yang ulangannya ingin dikelola. Setelah selesai, panggil `complete_login`.",
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "complete_login",
+  "Menunggu/memeriksa penyelesaian login Google setelah pengguna membuka loginUrl, lalu menyimpan sesi akun secara lokal.",
+  {
+    waitSeconds: z.number().int().min(0).max(30).default(3).describe("Lama polling maksimal dalam detik (0-30)"),
+  },
+  async ({ waitSeconds }) => {
+    try {
+      const baseUrl = getBaseUrl();
+      const existing = getStoredAuth(baseUrl);
+      if (existing) {
+        return okResult({ status: "approved", site: baseUrl, user: existing.user });
+      }
+      if (!pendingLogin || Date.now() >= pendingLogin.expiresAt) {
+        const started = await startGoogleLogin();
+        return okResult({
+          status: "pending",
+          site: baseUrl,
+          loginUrl: started.loginUrl,
+          message: "Belum ada permintaan login aktif. Tautan login baru telah dibuat; silakan buka loginUrl di browser lalu panggil complete_login lagi.",
+        });
+      }
+
+      const deadline = Date.now() + waitSeconds * 1000;
+      while (true) {
+        const polled = await pollPendingLogin(pendingLogin);
+        if (polled.status === "approved" && polled.entry) {
+          return okResult({
+            status: "approved",
+            site: baseUrl,
+            user: polled.entry.user,
+            message: `Berhasil tersambung dengan akun Google ${polled.entry.user.email}.`,
+          });
+        }
+        if (polled.status === "expired") {
+          const started = await startGoogleLogin();
+          return okResult({
+            status: "expired",
+            site: baseUrl,
+            loginUrl: started.loginUrl,
+            message: "Tautan login sebelumnya kedaluwarsa. Gunakan loginUrl baru ini lalu panggil complete_login lagi.",
+          });
+        }
+        if (Date.now() >= deadline) {
+          return okResult({
+            status: "pending",
+            site: baseUrl,
+            loginUrl: pendingLogin.loginUrl,
+            message: "Pengguna belum menyelesaikan login Google di browser. Pastikan pengguna sudah mengklik Izinkan/Masuk di browser, lalu panggil complete_login lagi.",
+          });
+        }
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 1200));
+      }
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "whoami",
+  "Cek status koneksi dan akun Google Ulanganku yang sedang aktif di MCP.",
+  {},
+  async () => {
+    try {
+      const { data } = await authedApi<{ user: StoredUser | null }>("/api/me");
+      return okResult({
+        connected: Boolean(data.user),
+        site: getBaseUrl(),
+        user: data.user,
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "logout_google",
+  "Putuskan sambungan akun Google saat ini dan cabut token MCP agar dapat berganti ke akun Google lain.",
+  {},
+  async () => {
+    try {
+      const baseUrl = getBaseUrl();
+      const existing = getStoredAuth(baseUrl);
+      if (existing) {
+        await rawHttp("/api/mcp/auth/revoke", { method: "POST", body: {}, token: existing.token }).catch(() => {});
+        clearStoredAuth(baseUrl);
+      }
+      pendingLogin = null;
+      return okResult({
+        ok: true,
+        site: baseUrl,
+        message: "Sesi akun Google MCP telah diputuskan. Panggil login_google untuk masuk dengan akun lain.",
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+/* ------------------------- Exam & Template Tools ------------------------- */
+
 server.tool(
   "list_exams",
-  "Daftar semua ulangan milik akun guru Ulanganku yang terhubung (beserta status, jumlah soal, dan peserta).",
+  "Daftar semua ulangan milik akun Google Ulanganku yang sedang login (beserta status, jumlah soal, dan peserta).",
   {
     status: z.enum(["all", "draft", "published", "closed"]).default("all").describe("Filter status ulangan"),
     limit: z.number().int().min(1).max(100).default(30).describe("Jumlah maksimal hasil"),
   },
   async ({ status, limit }) => {
     try {
-      const owner = await resolveOwner();
-      const rows =
-        status === "all"
-          ? await q(`${SUMMARY_SQL} WHERE e.owner_id = $1 ORDER BY e.updated_at DESC LIMIT $2`, [owner.id, limit])
-          : await q(`${SUMMARY_SQL} WHERE e.owner_id = $1 AND e.status = $2 ORDER BY e.updated_at DESC LIMIT $3`, [
-              owner.id,
-              status,
-              limit,
-            ]);
-      return okResult({ owner: { email: owner.email, name: owner.name }, exams: rows.map(toSummary) });
+      const { data, user } = await authedApi<{ exams: any[] }>("/api/exams");
+      const filtered = (data.exams ?? [])
+        .filter((exam) => status === "all" || exam.status === status)
+        .slice(0, limit);
+      return okResult({
+        site: getBaseUrl(),
+        owner: { email: user.email, name: user.name },
+        exams: filtered,
+      });
     } catch (error) {
       return errResult(error);
     }
@@ -289,9 +594,8 @@ server.tool(
   },
   async ({ examId }) => {
     try {
-      const owner = await resolveOwner();
-      const exam = await loadOwnedExam(examId, owner.id);
-      return okResult({ exam });
+      const { data } = await authedApi<{ exam: any }>(`/api/exams/${examId}`);
+      return okResult(data);
     } catch (error) {
       return errResult(error);
     }
@@ -300,10 +604,10 @@ server.tool(
 
 server.tool(
   "create_exam",
-  "Buat draf ulangan baru di Ulanganku, lengkap dengan metadata dan daftar soal awal (mendukung 9 format soal + soal cerita).",
+  "Buat draf ulangan baru di dashboard akun Google pengguna yang sedang login, lengkap dengan metadata dan daftar soal awal (mendukung 9 format soal + soal cerita).",
   {
     title: z.string().min(1).max(120).describe("Judul ulangan"),
-    className: z.string().max(40).default("").describe("Nama kelas / mapel (contoh: 'VIII-A · IPA')"),
+    className: z.string().max(40).default("").describe("Nama kelas / mapel (contoh: 'VII · Prakarya')"),
     durationMin: z.number().int().min(1).max(600).default(45).describe("Durasi pengerjaan dalam menit (1-600)"),
     instructions: z.string().max(2000).default("").describe("Petunjuk pengerjaan ulangan untuk murid"),
     shuffle: z.boolean().default(false).describe("Acak urutan soal untuk tiap murid"),
@@ -318,50 +622,28 @@ server.tool(
   },
   async (args) => {
     try {
-      const owner = await resolveOwner();
-      let questions: Question[];
-      if (args.questions && args.questions.length > 0) {
-        questions = prepareQuestionsForSanitize(args.questions);
-        await assertOwnImages(questions, owner.id);
-      } else {
-        questions = [
-          {
-            id: randomBytes(6).toString("hex"),
-            kind: "multiple_choice",
-            format: "multiple_choice",
-            text: "",
-            story: "",
-            image: null,
-            options: ["", "", "", ""],
-            correctIndex: 0,
-            acceptedAnswers: [],
-            explanation: "",
-            rubric: "",
-            points: 1,
-          },
-        ];
-      }
-
-      const [row] = await q(
-        `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, questions)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-         RETURNING *`,
-        [
-          owner.id,
-          args.title.trim().slice(0, 120),
-          args.className.trim().slice(0, 40),
-          args.durationMin,
-          args.instructions.trim().slice(0, 2000),
-          args.shuffle,
-          args.showScore,
-          args.allowRetake,
-          args.maxAttempts,
-          JSON.stringify(questions),
-        ],
-      );
+      const sanitizedQuestions =
+        args.questions && args.questions.length > 0 ? prepareQuestionsForSanitize(args.questions) : undefined;
+      const { data, user } = await authedApi<{ exam: any }>("/api/exams", {
+        method: "POST",
+        body: {
+          title: args.title.trim().slice(0, 120),
+          className: args.className.trim().slice(0, 40),
+          durationMin: args.durationMin,
+          instructions: args.instructions.trim().slice(0, 2000),
+          shuffle: args.shuffle,
+          showScore: args.showScore,
+          allowRetake: args.allowRetake,
+          maxAttempts: args.maxAttempts,
+          ...(sanitizedQuestions ? { questions: sanitizedQuestions } : {}),
+        },
+      });
       return okResult({
-        message: "Draf ulangan berhasil dibuat.",
-        exam: { ...toExam(row), participants: 0 },
+        message: "Draf ulangan berhasil dibuat di dashboard Ulanganku.",
+        site: getBaseUrl(),
+        owner: { email: user.email, name: user.name },
+        editorUrl: `${getBaseUrl()}/dashboard/ulangan/${data.exam.id}`,
+        exam: data.exam,
       });
     } catch (error) {
       return errResult(error);
@@ -378,33 +660,29 @@ server.tool(
   },
   async ({ examId, questions }) => {
     try {
-      const owner = await resolveOwner();
-      const current = await loadOwnedExam(examId, owner.id);
+      const { data: currentData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`);
+      const current = currentData.exam;
       if (current.participants > 0) {
         throw new HttpError(409, "Soal terkunci karena sudah ada murid yang mengerjakan.");
       }
 
       const incoming = prepareQuestionsForSanitize(questions);
-      // Hapus soal kerangka kosong bawaan jika ulangan baru berisi 1 soal kosong tak terisi.
-      const existing =
+      const existing: Question[] =
         current.questions.length === 1 &&
-        !current.questions[0].text.trim() &&
-        current.questions[0].options.every((o) => !o.trim())
+        !String(current.questions[0].text ?? "").trim() &&
+        Array.isArray(current.questions[0].options) &&
+        current.questions[0].options.every((o: string) => !o.trim())
           ? []
           : current.questions;
 
       const merged = sanitizeQuestions([...existing, ...incoming]);
-      await assertOwnImages(merged, owner.id);
-
-      await q("UPDATE exams SET questions = $1::jsonb, updated_at = now() WHERE id = $2 AND owner_id = $3", [
-        JSON.stringify(merged),
-        examId,
-        owner.id,
-      ]);
-      const updated = await loadOwnedExam(examId, owner.id);
+      const { data: updatedData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`, {
+        method: "PUT",
+        body: { questions: merged },
+      });
       return okResult({
-        message: `${incoming.length} soal berhasil ditambahkan (total ${updated.questions.length} soal).`,
-        exam: updated,
+        message: `${incoming.length} soal berhasil ditambahkan (total ${updatedData.exam.questions.length} soal).`,
+        exam: updatedData.exam,
       });
     } catch (error) {
       return errResult(error);
@@ -427,44 +705,19 @@ server.tool(
     maxAttempts: z.number().int().min(0).max(99).optional(),
     questions: z.array(QuestionInputSchema).max(200).optional().describe("Jika diisi, mengganti seluruh daftar soal ulangan"),
   },
-  async (args) => {
+  async ({ examId, questions, ...metadata }) => {
     try {
-      const owner = await resolveOwner();
-      const current = await loadOwnedExam(args.examId, owner.id);
-
-      let nextQuestions = current.questions;
-      if (args.questions !== undefined) {
-        const sanitized = prepareQuestionsForSanitize(args.questions);
-        if (current.participants > 0 && JSON.stringify(sanitized) !== JSON.stringify(current.questions)) {
-          throw new HttpError(409, "Soal terkunci karena sudah ada murid yang mengerjakan.");
-        }
-        await assertOwnImages(sanitized, owner.id);
-        nextQuestions = sanitized;
+      const payload: Record<string, unknown> = { ...metadata };
+      if (questions !== undefined) {
+        payload.questions = prepareQuestionsForSanitize(questions);
       }
-
-      await q(
-        `UPDATE exams
-         SET title = $1, class_name = $2, duration_min = $3, instructions = $4,
-             shuffle = $5, show_score = $6, allow_retake = $7, max_attempts = $8,
-             questions = $9::jsonb, updated_at = now()
-         WHERE id = $10 AND owner_id = $11`,
-        [
-          (args.title ?? current.title).trim().slice(0, 120),
-          (args.className ?? current.className).trim().slice(0, 40),
-          args.durationMin ?? current.durationMin,
-          (args.instructions ?? current.instructions).trim().slice(0, 2000),
-          args.shuffle ?? current.shuffle,
-          args.showScore ?? current.showScore,
-          args.allowRetake ?? current.allowRetake,
-          args.maxAttempts ?? current.maxAttempts,
-          JSON.stringify(nextQuestions),
-          args.examId,
-          owner.id,
-        ],
-      );
+      const { data } = await authedApi<{ exam: any }>(`/api/exams/${examId}`, {
+        method: "PUT",
+        body: payload,
+      });
       return okResult({
         message: "Ulangan berhasil diperbarui.",
-        exam: await loadOwnedExam(args.examId, owner.id),
+        exam: data.exam,
       });
     } catch (error) {
       return errResult(error);
@@ -481,23 +734,22 @@ server.tool(
   },
   async ({ examId, questionId }) => {
     try {
-      const owner = await resolveOwner();
-      const current = await loadOwnedExam(examId, owner.id);
+      const { data: currentData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`);
+      const current = currentData.exam;
       if (current.participants > 0) {
         throw new HttpError(409, "Soal terkunci karena sudah ada murid yang mengerjakan.");
       }
-      const next = current.questions.filter((item) => item.id !== questionId);
+      const next = (current.questions as Question[]).filter((item) => item.id !== questionId);
       if (next.length === current.questions.length) {
         throw new HttpError(404, "Soal dengan ID tersebut tidak ditemukan di ulangan ini.");
       }
-      await q("UPDATE exams SET questions = $1::jsonb, updated_at = now() WHERE id = $2 AND owner_id = $3", [
-        JSON.stringify(next),
-        examId,
-        owner.id,
-      ]);
+      const { data: updatedData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`, {
+        method: "PUT",
+        body: { questions: next },
+      });
       return okResult({
         message: "Soal berhasil dihapus.",
-        remainingQuestions: next.length,
+        remainingQuestions: updatedData.exam.questions.length,
       });
     } catch (error) {
       return errResult(error);
@@ -517,32 +769,16 @@ server.tool(
       .optional()
       .describe("Slug URL publik (huruf kecil, angka, tanda hubung; wajib untuk publish pertama kali)"),
   },
-  async ({ examId, slug: rawSlug }) => {
+  async ({ examId, slug }) => {
     try {
-      const owner = await resolveOwner();
-      const exam = await loadOwnedExam(examId, owner.id);
-      const problem = publishProblem(exam.questions);
-      if (problem) throw new HttpError(422, problem);
-
-      const slug = exam.slug && exam.publishedAt ? exam.slug : validateSlug(rawSlug);
-      try {
-        await q(
-          `UPDATE exams SET status = 'published', slug = $1, published_at = COALESCE(published_at, now()), updated_at = now()
-           WHERE id = $2 AND owner_id = $3`,
-          [slug, examId, owner.id],
-        );
-      } catch (error: any) {
-        if (error?.code === "23505" || /unique/i.test(String(error?.message))) {
-          throw new HttpError(409, "Slug URL ini sudah dipakai ulangan lain.");
-        }
-        throw error;
-      }
-
-      const baseUrl = (process.env.ULANGANKU_BASE_URL?.trim() || "https://ulanganku.vercel.app").replace(/\/+$/, "");
+      const { data } = await authedApi<{ exam: any; url: string }>(`/api/exams/${examId}/publish`, {
+        method: "POST",
+        body: slug ? { slug } : {},
+      });
       return okResult({
         message: "Ulangan berhasil dipublikasikan.",
-        url: `${baseUrl}/${slug}`,
-        exam: await loadOwnedExam(examId, owner.id),
+        url: data.url,
+        exam: data.exam,
       });
     } catch (error) {
       return errResult(error);
@@ -558,12 +794,13 @@ server.tool(
   },
   async ({ examId }) => {
     try {
-      const owner = await resolveOwner();
-      await loadOwnedExam(examId, owner.id);
-      await q("UPDATE exams SET status = 'closed', updated_at = now() WHERE id = $1 AND owner_id = $2", [examId, owner.id]);
+      const { data } = await authedApi<{ exam: any }>(`/api/exams/${examId}/close`, {
+        method: "POST",
+        body: {},
+      });
       return okResult({
         message: "Ulangan berhasil ditutup.",
-        exam: await loadOwnedExam(examId, owner.id),
+        exam: data.exam,
       });
     } catch (error) {
       return errResult(error);
@@ -581,13 +818,19 @@ server.tool(
   },
   async ({ query, subject, grade }) => {
     try {
-      const owner = await resolveOwner();
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       if (subject) params.set("subject", subject);
       if (grade) params.set("grade", grade);
-      const result = await listTemplates(params, owner.id);
-      return okResult(result);
+      const qs = params.toString();
+      const stored = getStoredAuth(getBaseUrl());
+      const res = await rawHttp<{ templates?: any[]; error?: string }>(`/api/templates${qs ? `?${qs}` : ""}`, {
+        token: stored?.token ?? null,
+      });
+      if (res.status < 200 || res.status >= 300) {
+        throw new HttpError(res.status, res.data?.error || `Gagal mengambil template (HTTP ${res.status}).`);
+      }
+      return okResult(res.data);
     } catch (error) {
       return errResult(error);
     }
@@ -602,11 +845,14 @@ server.tool(
   },
   async ({ templateId }) => {
     try {
-      const owner = await resolveOwner();
-      const created = await useTemplate(owner.id, templateId);
+      const { data } = await authedApi<{ exam: any }>(`/api/templates/${templateId}/use`, {
+        method: "POST",
+        body: {},
+      });
       return okResult({
         message: "Draf ulangan berhasil dibuat dari template.",
-        ...created,
+        editorUrl: `${getBaseUrl()}/dashboard/ulangan/${data.exam.id}`,
+        ...data,
       });
     } catch (error) {
       return errResult(error);
@@ -617,7 +863,7 @@ server.tool(
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("Ulanganku MCP server berjalan (stdio).");
+  console.error(`Ulanganku MCP server berjalan (stdio) -> ${getBaseUrl()}`);
 }
 
 main().catch((error) => {
