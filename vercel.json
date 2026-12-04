@@ -5,11 +5,15 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/.well-known/:path*",
+      "destination": "/api/index?__p=.well-known/:path*"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/index?__p=:path*"
     },
     {
-      "source": "/((?!api/|assets/|robots\\.txt$|sitemap\\.xml$).*)",
+      "source": "/((?!api/|\\.well-known/|assets/|robots\\.txt$|sitemap\\.xml$).*)",
       "destination": "/index.html"
     }
   ],

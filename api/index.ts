@@ -14,6 +14,7 @@ import {
   setCookie,
 } from "./_lib/session.js";
 import { buildAuthUrl, exchangeCode } from "./_lib/google.js";
+import { completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
 import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateContent, validateGeminiModel } from "./_lib/gemini.js";
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
 import { formatDocsForPrompt, processAttachments, safeUploadName, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
@@ -153,10 +154,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 async function handle(req: VercelRequest, res: VercelResponse) {
   try {
-    assertSameOrigin(req);
     const origin = getOrigin(req);
     const url = new URL(req.url ?? "/", origin);
-    // vercel.json mengarahkan semua /api/* ke fungsi ini dengan path asli di query "__p".
+    // vercel.json mengarahkan semua /api/* dan /.well-known/* ke fungsi ini dengan path asli di query "__p".
     const forwarded = url.searchParams.get("__p");
     url.searchParams.delete("__p");
     const rawPath = forwarded !== null ? `/api/${forwarded}` : url.pathname;
@@ -170,6 +170,8 @@ async function handle(req: VercelRequest, res: VercelResponse) {
     } catch {
       throw new HttpError(400, "URL tidak valid.");
     }
+    const isRemoteMcpRoute = segs[0] === ".well-known" || segs[0] === "mcp";
+    if (!isRemoteMcpRoute) assertSameOrigin(req);
     const ctx: Ctx = {
       req,
       res,
@@ -443,7 +445,16 @@ async function route(ctx: Ctx) {
   const [a, b, c, d] = segs;
 
   if (a === "auth") return authRoutes(ctx);
+  if (a === ".well-known") return handleWellKnown(ctx);
   if (a === "mcp" && b === "auth") return mcpAuthRoutes(ctx);
+  if (a === "mcp" && b === "oauth") {
+    assertIpRateLimit(ctx, "mcp-oauth", 40);
+    return handleMcpOAuth(ctx);
+  }
+  if (a === "mcp" && !b) {
+    assertIpRateLimit(ctx, "mcp-remote", 90);
+    return handleRemoteMcp(ctx);
+  }
 
   if (a === "health" && method === "GET") {
     let dbOk = false;
@@ -605,6 +616,17 @@ async function authRoutes(ctx: Ctx) {
          ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, picture = EXCLUDED.picture`,
         [profile.id, profile.email, profile.name, profile.picture],
       );
+      if (appNonce && appNonce.startsWith("mcpoauth:")) {
+        const redirectUrl = await completeMcpOAuthCallback(profile.id, appNonce.slice(9));
+        res.setHeader("Set-Cookie", clearState);
+        if (redirectUrl) return res.redirect(302, redirectUrl);
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+        res.status(410);
+        return res.send(mcpReturnPage(profile.email, profile.name, false));
+      }
       if (appNonce && appNonce.startsWith("mcp:")) {
         const mcpReqId = appNonce.slice(4);
         let approved = false;

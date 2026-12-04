@@ -41,6 +41,10 @@ export function clearSessionCookie(secure: boolean) {
   return serializeCookie(SESSION_COOKIE, "", { maxAge: 0, secure });
 }
 
+export function serializeSessionStateCookie(state: string, next: string, nonce: string, secure: boolean) {
+  return serializeCookie(STATE_COOKIE, `${state}|${next}|${nonce}`, { maxAge: 600, secure });
+}
+
 export function extractMcpBearerToken(req: VercelRequest): string | null {
   const auth = String(req.headers.authorization ?? "").trim();
   const match = /^Bearer\s+(ul_mcp_[0-9a-f]{64})$/i.exec(auth);

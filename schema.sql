@@ -170,4 +170,27 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
 );
 CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id, created_at DESC);
 
+-- Remote MCP OAuth 2.1 clients & PKCE authorization codes (ChatGPT / Claude Web).
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    client_name TEXT NOT NULL DEFAULT 'MCP Client',
+    redirect_uris JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+    req_id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(client_id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    oauth_state TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT 'mcp:tools',
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT UNIQUE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'issued', 'consumed')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mcp_oauth_codes_hash_idx ON mcp_oauth_codes (code_hash);
+
 -- API akan mengisi template bawaan (24 template) dan mengelola schema_meta otomatis.
