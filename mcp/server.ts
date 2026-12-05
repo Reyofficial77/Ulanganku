@@ -7,7 +7,15 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { FORMATS, KINDS, sanitizeQuestions, type Question } from "../api/_lib/exams.js";
+import {
+  FORMATS,
+  KINDS,
+  balanceAnswerPositions,
+  isSkewedMultipleChoiceBatch,
+  sanitizeQuestions,
+  summarizeAnswerDistribution,
+  type Question,
+} from "../api/_lib/exams.js";
 import { HttpError } from "../api/_lib/http.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -302,7 +310,9 @@ const QuestionInputSchema = z.object({
     .int()
     .min(0)
     .optional()
-    .describe("Indeks kunci jawaban (mulai 0) untuk multiple_choice atau true_false (0=Benar, 1=Salah)"),
+    .describe(
+      "Indeks kunci jawaban (mulai 0) untuk multiple_choice atau true_false (0=Benar, 1=Salah). WAJIB sebarkan correctIndex secara merata ke seluruh opsi (0/A, 1/B, 2/C, 3/D), JANGAN selalu 0 (A).",
+    ),
   correctIndices: z
     .array(z.number().int().min(0))
     .optional()
@@ -317,7 +327,11 @@ const QuestionInputSchema = z.object({
     .array(z.number().int().min(0))
     .optional()
     .describe("Urutan indeks benar (permutasi 0..N-1) untuk format ordering"),
-  explanation: z.string().max(2000).optional().describe("Pembahasan / penjelasan jawaban"),
+  explanation: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe("Pembahasan / penjelasan jawaban berdasarkan konsep atau isi jawaban (jangan menyebut huruf opsi A/B/C/D)"),
   rubric: z.string().max(2000).optional().describe("Rubrik penilaian (khusus format essay)"),
   points: z.number().int().min(1).max(100).default(1).describe("Bobot nilai soal (integer 1-100)"),
 });
@@ -392,14 +406,14 @@ function errResult(error: unknown) {
 
 const server = new McpServer({
   name: "ulanganku-mcp",
-  version: "1.1.0",
+  version: "1.3.0",
 });
 
 server.resource(
   "question-schema",
   "ulanganku://question-schema",
   {
-    description: "Panduan lengkap format soal Ulanganku (9 tipe jawaban + soal cerita) untuk AI Agent.",
+    description: "Panduan lengkap format soal dan pengaturan lanjutan Ulanganku untuk AI Agent.",
     mimeType: "text/markdown",
   },
   async () => ({
@@ -408,14 +422,14 @@ server.resource(
         uri: "ulanganku://question-schema",
         mimeType: "text/markdown",
         text: [
-          "# Skema Soal Ulanganku",
+          "# Skema Soal & Pengaturan Ulanganku",
           "",
           "## Alur Autentikasi Akun Google",
           "- Jika belum login, tool apa pun akan mengembalikan `loginUrl`. Tampilkan `loginUrl` kepada pengguna agar ia login dengan akun Google yang diinginkan, lalu panggil `complete_login` atau ulangi tool.",
-          "- Gunakan `whoami` untuk mengecek akun Google yang sedang tersambung, atau `logout_google` untuk berganti akun.",
+          "- Gunakan `whoami` untuk mengecek akun Google yang sedang tersambung beserta status PRO, atau `logout_google` untuk berganti akun.",
           "",
           "## Format Soal (9 Tipe Jawaban)",
-          "- `multiple_choice`: `options` (2-8 string), `correctIndex` (integer 0..N-1).",
+          "- `multiple_choice`: `options` (2-8 string), `correctIndex` (integer 0..N-1). **Penting:** sebarkan `correctIndex` secara merata ke seluruh opsi (0/A, 1/B, 2/C, 3/D), JANGAN menumpuk jawaban pada indeks 0 (A). Server/MCP juga menyeimbangkan posisi kunci jawaban secara otomatis kecuali `preserveOptionOrder: true`.",
           "- `multiple_select`: `options` (2-8 string), `correctIndices` (array integer unik 0..N-1, minimal 1).",
           "- `true_false`: `correctIndex` (0 = Benar, 1 = Salah). `options` otomatis diisi `['Benar', 'Salah']`.",
           "- `short_answer`: `acceptedAnswers` (1-10 string variasi jawaban benar).",
@@ -424,11 +438,17 @@ server.resource(
           "- `essay`: `rubric` (panduan penilaian untuk guru/AI grader).",
           "- `matching`: `matchPairs` (2-10 objek `{ left, right }`).",
           "- `ordering`: `orderItems` (2-10 string) dan `correctOrder` (permutasi indeks 0..N-1).",
+          "- `explanation`: tulis pembahasan berdasarkan konsep/isi jawaban benar tanpa menyebut huruf opsi (A/B/C/D).",
           "",
           "## Soal Berbasis Cerita / Bacaan",
           "- Isi field `story` dengan teks bacaan lengkap dan set `kind: 'story'`.",
           "- `story` mendukung format Markdown (tebal, miring, daftar, kutipan, serta **tabel Markdown** `| Kolom 1 | Kolom 2 |\\n| --- | --- |\\n| ... | ... |`) yang akan dirender sebagai tabel HTML rapi untuk siswa.",
           "- `format` tetap menentukan bentuk jawaban (misal `kind: 'story'`, `format: 'multiple_choice'`).",
+          "",
+          "## Pengaturan Lanjutan Ulangan & Fitur PRO",
+          "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
+          "- Gunakan `upload_image` / `list_images` untuk mengelola gambar `/api/img/<uuid>` (banner ulangan, logo sekolah, atau gambar soal).",
+          "- Gunakan `get_pro_settings`, `update_pro_branding`, dan `update_pro_ai_config` untuk memeriksa status PRO serta mengatur branding sekolah & konfigurasi AI PRO.",
           "",
           "## Batasan",
           "- Maksimal 200 soal per ulangan.",
@@ -552,15 +572,19 @@ server.tool(
 
 server.tool(
   "whoami",
-  "Cek status koneksi dan akun Google Ulanganku yang sedang aktif di MCP.",
+  "Cek status koneksi, akun Google Ulanganku, dan status akses PRO yang sedang aktif di MCP.",
   {},
   async () => {
     try {
       const { data } = await authedApi<{ user: StoredUser | null }>("/api/me");
+      const proRes = data.user
+        ? await authedApi<{ active: boolean; expiresOn: string | null; daysLeft: number | null }>("/api/pro/status").catch(() => null)
+        : null;
       return okResult({
         connected: Boolean(data.user),
         site: getBaseUrl(),
         user: data.user,
+        pro: proRes ? { active: proRes.data.active, expiresOn: proRes.data.expiresOn, daysLeft: proRes.data.daysLeft } : null,
       });
     } catch (error) {
       return errResult(error);
@@ -636,7 +660,7 @@ server.tool(
 
 server.tool(
   "create_exam",
-  "Buat draf ulangan baru di dashboard akun Google pengguna yang sedang login, lengkap dengan metadata dan daftar soal awal (mendukung 9 format soal + soal cerita).",
+  "Buat draf ulangan baru di dashboard akun Google pengguna yang sedang login, lengkap dengan metadata, pengaturan lanjutan, banner (PRO), dan daftar soal awal. Kunci pilihan ganda otomatis diseimbangkan merata antar opsi A/B/C/D kecuali preserveOptionOrder=true.",
   {
     title: z.string().min(1).max(120).describe("Judul ulangan"),
     className: z.string().max(40).default("").describe("Nama kelas / mapel (contoh: 'VII · Prakarya')"),
@@ -645,7 +669,9 @@ server.tool(
     shuffle: z.boolean().default(false).describe("Acak urutan soal untuk tiap murid"),
     showScore: z.boolean().default(true).describe("Tampilkan nilai akhir ke murid setelah mengumpulkan"),
     allowRetake: z.boolean().default(false).describe("Izinkan murid mengulang ulangan"),
-    maxAttempts: z.number().int().min(0).max(99).default(0).describe("Batas percobaan (0 = tanpa batas jika allowRetake aktif)"),
+    maxAttempts: z.number().int().min(0).max(99).default(0).describe("Batas percobaan (0 = tanpa batas, atau minimal 2 jika allowRetake aktif)"),
+    bannerUrl: z.string().nullable().optional().describe("URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk tanpa banner)"),
+    preserveOptionOrder: z.boolean().default(false).describe("Set true hanya jika urutan opsi pilihan ganda tidak boleh diseimbangkan otomatis"),
     questions: z
       .array(QuestionInputSchema)
       .max(200)
@@ -654,8 +680,13 @@ server.tool(
   },
   async (args) => {
     try {
-      const sanitizedQuestions =
+      if (args.allowRetake && args.maxAttempts === 1) {
+        throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+      }
+      const prepared =
         args.questions && args.questions.length > 0 ? prepareQuestionsForSanitize(args.questions) : undefined;
+      const sanitizedQuestions =
+        prepared ? (args.preserveOptionOrder ? prepared : balanceAnswerPositions(prepared, [])) : undefined;
       const { data, user } = await authedApi<{ exam: any }>("/api/exams", {
         method: "POST",
         body: {
@@ -667,6 +698,7 @@ server.tool(
           showScore: args.showScore,
           allowRetake: args.allowRetake,
           maxAttempts: args.maxAttempts,
+          ...(args.bannerUrl !== undefined ? { bannerUrl: args.bannerUrl } : {}),
           ...(sanitizedQuestions ? { questions: sanitizedQuestions } : {}),
         },
       });
@@ -675,6 +707,7 @@ server.tool(
         site: getBaseUrl(),
         owner: { email: user.email, name: user.name },
         editorUrl: `${getBaseUrl()}/dashboard/ulangan/${data.exam.id}`,
+        answerKeyDistribution: summarizeAnswerDistribution(data.exam.questions ?? []),
         exam: data.exam,
       });
     } catch (error) {
@@ -685,12 +718,13 @@ server.tool(
 
 server.tool(
   "add_questions",
-  "Tambahkan satu atau beberapa soal baru ke ulangan yang sudah ada (ditolak jika sudah ada murid yang mengerjakan).",
+  "Tambahkan satu atau beberapa soal baru ke ulangan yang sudah ada (ditolak jika sudah ada murid yang mengerjakan). Kunci pilihan ganda diseimbangkan terhadap soal yang sudah ada kecuali preserveOptionOrder=true.",
   {
     examId: z.string().uuid().describe("UUID ulangan tujuan"),
+    preserveOptionOrder: z.boolean().default(false).describe("Set true hanya jika urutan opsi pilihan ganda tidak boleh diseimbangkan otomatis"),
     questions: z.array(QuestionInputSchema).min(1).max(200).describe("Daftar soal yang akan ditambahkan"),
   },
-  async ({ examId, questions }) => {
+  async ({ examId, preserveOptionOrder, questions }) => {
     try {
       const { data: currentData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`);
       const current = currentData.exam;
@@ -698,7 +732,6 @@ server.tool(
         throw new HttpError(409, "Soal terkunci karena sudah ada murid yang mengerjakan.");
       }
 
-      const incoming = prepareQuestionsForSanitize(questions);
       const existing: Question[] =
         current.questions.length === 1 &&
         !String(current.questions[0].text ?? "").trim() &&
@@ -706,6 +739,8 @@ server.tool(
         current.questions[0].options.every((o: string) => !o.trim())
           ? []
           : current.questions;
+      const prepared = prepareQuestionsForSanitize(questions);
+      const incoming = preserveOptionOrder ? prepared : balanceAnswerPositions(prepared, existing);
 
       const merged = sanitizeQuestions([...existing, ...incoming]);
       const { data: updatedData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`, {
@@ -714,6 +749,7 @@ server.tool(
       });
       return okResult({
         message: `${incoming.length} soal berhasil ditambahkan (total ${updatedData.exam.questions.length} soal).`,
+        answerKeyDistribution: summarizeAnswerDistribution(updatedData.exam.questions ?? []),
         exam: updatedData.exam,
       });
     } catch (error) {
@@ -724,7 +760,7 @@ server.tool(
 
 server.tool(
   "update_exam",
-  "Perbarui metadata ulangan (judul, kelas, durasi, petunjuk, pengaturan) dan/atau ganti daftar soalnya.",
+  "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
   {
     examId: z.string().uuid().describe("UUID ulangan"),
     title: z.string().min(1).max(120).optional(),
@@ -735,13 +771,43 @@ server.tool(
     showScore: z.boolean().optional(),
     allowRetake: z.boolean().optional(),
     maxAttempts: z.number().int().min(0).max(99).optional(),
+    bannerUrl: z.string().nullable().optional().describe("URL gambar banner ulangan (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)"),
+    preserveOptionOrder: z.boolean().default(false).describe("Set true hanya jika urutan opsi pilihan ganda baru tidak boleh diseimbangkan otomatis"),
     questions: z.array(QuestionInputSchema).max(200).optional().describe("Jika diisi, mengganti seluruh daftar soal ulangan"),
   },
-  async ({ examId, questions, ...metadata }) => {
+  async ({ examId, questions, preserveOptionOrder, ...metadata }) => {
     try {
+      if (metadata.allowRetake && metadata.maxAttempts === 1) {
+        throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+      }
       const payload: Record<string, unknown> = { ...metadata };
       if (questions !== undefined) {
-        payload.questions = prepareQuestionsForSanitize(questions);
+        const sanitized = prepareQuestionsForSanitize(questions);
+        if (!preserveOptionOrder) {
+          const { data: currentData } = await authedApi<{ exam: any }>(`/api/exams/${examId}`);
+          const current = currentData.exam;
+          const isBlankPlaceholder =
+            current.questions.length === 1 &&
+            !String(current.questions[0].text ?? "").trim() &&
+            Array.isArray(current.questions[0].options) &&
+            current.questions[0].options.every((o: string) => !o.trim());
+          if (isBlankPlaceholder) {
+            payload.questions = balanceAnswerPositions(sanitized, []);
+          } else {
+            const existingIds = new Set((current.questions as Question[]).map((q) => q.id));
+            const untouchedExisting = sanitized.filter((q) => existingIds.has(q.id));
+            const newlyAdded = sanitized.filter((q) => !existingIds.has(q.id));
+            if (newlyAdded.length > 0 && isSkewedMultipleChoiceBatch(newlyAdded)) {
+              const balancedNew = balanceAnswerPositions(newlyAdded, untouchedExisting);
+              let newIdx = 0;
+              payload.questions = sanitized.map((q) => (existingIds.has(q.id) ? q : balancedNew[newIdx++]));
+            } else {
+              payload.questions = sanitized;
+            }
+          }
+        } else {
+          payload.questions = sanitized;
+        }
       }
       const { data } = await authedApi<{ exam: any }>(`/api/exams/${examId}`, {
         method: "PUT",
@@ -749,6 +815,54 @@ server.tool(
       });
       return okResult({
         message: "Ulangan berhasil diperbarui.",
+        answerKeyDistribution: summarizeAnswerDistribution(data.exam.questions ?? []),
+        exam: data.exam,
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "update_exam_settings",
+  "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
+  {
+    examId: z.string().uuid().describe("UUID ulangan"),
+    title: z.string().min(1).max(120).optional(),
+    className: z.string().max(40).optional(),
+    durationMin: z.number().int().min(1).max(600).optional(),
+    instructions: z.string().max(2000).optional(),
+    shuffle: z.boolean().optional(),
+    showScore: z.boolean().optional(),
+    allowRetake: z.boolean().optional(),
+    maxAttempts: z.number().int().min(0).max(99).optional().describe("0 = tanpa batas, atau 2–99 jika allowRetake aktif"),
+    bannerUrl: z.string().nullable().optional().describe("URL gambar banner (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)"),
+  },
+  async ({ examId, ...settings }) => {
+    try {
+      if (settings.allowRetake && settings.maxAttempts === 1) {
+        throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+      }
+      const { data } = await authedApi<{ exam: any }>(`/api/exams/${examId}`, {
+        method: "PUT",
+        body: settings,
+      });
+      const proRes = await authedApi<{ active: boolean }>("/api/pro/status").catch(() => null);
+      return okResult({
+        message: "Pengaturan lanjutan ulangan berhasil diperbarui.",
+        proActive: Boolean(proRes?.data.active),
+        settings: {
+          title: data.exam.title,
+          className: data.exam.className,
+          durationMin: data.exam.durationMin,
+          instructions: data.exam.instructions,
+          shuffle: data.exam.shuffle,
+          showScore: data.exam.showScore,
+          allowRetake: data.exam.allowRetake,
+          maxAttempts: data.exam.maxAttempts,
+          bannerUrl: data.exam.bannerUrl,
+        },
         exam: data.exam,
       });
     } catch (error) {
@@ -884,6 +998,141 @@ server.tool(
       return okResult({
         message: "Draf ulangan berhasil dibuat dari template.",
         editorUrl: `${getBaseUrl()}/dashboard/ulangan/${data.exam.id}`,
+        ...data,
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "list_images",
+  "Lihat daftar gambar yang pernah diunggah milik akun ini (/api/img/<uuid>) untuk dipakai pada banner ulangan, logo sekolah, atau gambar soal.",
+  {
+    limit: z.number().int().min(1).max(100).default(30).describe("Jumlah maksimal gambar yang dikembalikan"),
+  },
+  async ({ limit }) => {
+    try {
+      const { data } = await authedApi<{ images: any[] }>(`/api/images?limit=${limit}`);
+      return okResult(data);
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "upload_image",
+  "Unggah gambar baru (JPG, PNG, atau WebP maksimal 1,5 MB) agar mendapat URL /api/img/<uuid> untuk banner ulangan, logo sekolah, atau gambar soal.",
+  {
+    dataUrl: z.string().optional().describe("Data URL gambar (data:image/jpeg|png|webp;base64,...)"),
+    base64: z.string().optional().describe("Base64 mentah gambar (jika tidak mengirim dataUrl)"),
+    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]).optional().describe("MIME type jika mengirim field base64"),
+    filename: z.string().max(80).optional().describe("Nama file opsional"),
+  },
+  async ({ dataUrl, base64, mimeType, filename }) => {
+    try {
+      let resolvedDataUrl = (dataUrl ?? "").trim();
+      if (!resolvedDataUrl && base64?.trim()) {
+        if (!mimeType) {
+          throw new HttpError(400, "mimeType wajib diisi (image/jpeg, image/png, atau image/webp) saat mengirim base64.");
+        }
+        resolvedDataUrl = `data:${mimeType};base64,${base64.trim().replace(/\s+/g, "")}`;
+      }
+      if (!resolvedDataUrl) {
+        throw new HttpError(400, "Kirim dataUrl atau pasangan base64 + mimeType.");
+      }
+      const { data } = await authedApi<{ url: string }>("/api/images", {
+        method: "POST",
+        body: { dataUrl: resolvedDataUrl, ...(filename ? { filename } : {}) },
+      });
+      return okResult({
+        message: "Gambar berhasil diunggah.",
+        url: data.url,
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "get_pro_settings",
+  "Lihat status akses PRO akun, branding halaman ulangan (nama sekolah, warna aksen, logo), dan konfigurasi AI kustom.",
+  {},
+  async () => {
+    try {
+      const [statusRes, brandingRes, aiRes] = await Promise.all([
+        authedApi<{ active: boolean; expiresOn: string | null; daysLeft: number | null }>("/api/pro/status"),
+        authedApi<{ active: boolean; branding: any }>("/api/pro/branding"),
+        authedApi<{ active: boolean; config: any }>("/api/pro/ai-config"),
+      ]);
+      return okResult({
+        pro: {
+          active: statusRes.data.active,
+          expiresOn: statusRes.data.expiresOn,
+          daysLeft: statusRes.data.daysLeft,
+        },
+        branding: brandingRes.data.branding,
+        aiConfig: aiRes.data.config,
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "update_pro_branding",
+  "Ubah branding PRO halaman ulangan murid (nama sekolah, warna aksen hex, logo sekolah /api/img/<uuid>). Khusus akun PRO.",
+  {
+    schoolName: z.string().max(60).optional().describe("Nama sekolah yang tampil di header halaman ulangan"),
+    accent: z.string().nullable().optional().describe("Warna aksen hex (#RRGGBB, kontras minimal 3:1 terhadap putih) atau null untuk reset"),
+    logoUrl: z.string().nullable().optional().describe("URL logo (/api/img/<uuid>) atau null untuk menghapus"),
+  },
+  async ({ schoolName, accent, logoUrl }) => {
+    try {
+      const { data: currentRes } = await authedApi<{ active: boolean; branding: { schoolName: string; accent: string | null; logoUrl: string | null } }>("/api/pro/branding");
+      const merged = {
+        schoolName: schoolName !== undefined ? schoolName : currentRes.branding.schoolName,
+        accent: accent !== undefined ? accent : currentRes.branding.accent,
+        logoUrl: logoUrl !== undefined ? logoUrl : currentRes.branding.logoUrl,
+      };
+      const { data } = await authedApi<{ active: boolean; branding: any }>("/api/pro/branding", {
+        method: "PUT",
+        body: merged,
+      });
+      return okResult({
+        message: "Branding PRO berhasil diperbarui.",
+        ...data,
+      });
+    } catch (error) {
+      return errResult(error);
+    }
+  },
+);
+
+server.tool(
+  "update_pro_ai_config",
+  "Ubah konfigurasi asisten AI PRO (aktifkan topik bebas dan atur customPrompt bergaya Markdown/README.md). Khusus akun PRO.",
+  {
+    enabled: z.boolean().optional().describe("Aktifkan topik percakapan kustom"),
+    customPrompt: z.string().max(6000).optional().describe("Instruksi & topik AI kustom (Markdown, maksimal 6000 karakter)"),
+  },
+  async ({ enabled, customPrompt }) => {
+    try {
+      const { data: currentRes } = await authedApi<{ active: boolean; config: { enabled: boolean; customPrompt: string } }>("/api/pro/ai-config");
+      const merged = {
+        enabled: enabled !== undefined ? enabled : currentRes.config.enabled,
+        customPrompt: customPrompt !== undefined ? customPrompt : currentRes.config.customPrompt,
+      };
+      const { data } = await authedApi<{ active: boolean; config: any }>("/api/pro/ai-config", {
+        method: "PUT",
+        body: merged,
+      });
+      return okResult({
+        message: "Konfigurasi AI PRO berhasil diperbarui.",
         ...data,
       });
     } catch (error) {

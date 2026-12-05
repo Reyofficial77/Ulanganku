@@ -172,6 +172,7 @@ export default function PublicExam({ slug }: { slug: string }) {
 
         {phase === "exam" && exam && submission && (
           <Runner
+            key={submission.id}
             slug={slug}
             exam={exam}
             submission={submission}
@@ -721,7 +722,7 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
           <p className="muted">
             {submission.attemptsLeft === null ? t("Percobaan tidak dibatasi.", "Unlimited attempts.") : `${t("Sisa percobaan:", "Attempts left:")} ${submission.attemptsLeft}.`} {t(`Percobaan ke-${submission.attempt} sudah selesai.`, `Attempt #${submission.attempt} completed.`)}
           </p>
-          {error && result?.pending === 0 && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
+          {error && (result?.pending ?? 0) === 0 && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
         </>
       ) : (
         <p className="muted">{t("Kamu boleh menutup halaman ini.", "You may close this page.")}</p>

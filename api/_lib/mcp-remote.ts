@@ -5,8 +5,11 @@ import {
   FORMATS,
   KINDS,
   SUMMARY_SQL,
+  balanceAnswerPositions,
+  isSkewedMultipleChoiceBatch,
   publishProblem,
   sanitizeQuestions,
+  summarizeAnswerDistribution,
   toExam,
   toSummary,
   validateSlug,
@@ -14,6 +17,16 @@ import {
 } from "./exams.js";
 import { buildAuthUrl } from "./google.js";
 import { HttpError, json, safeEqual } from "./http.js";
+import { listUserImages, saveUploadedImage } from "./images.js";
+import {
+  assertOwnImageUrl,
+  getBranding,
+  getProAiConfig,
+  getProSummary,
+  isProUser,
+  saveBranding,
+  saveProAiConfig,
+} from "./pro.js";
 import { STATE_COOKIE, extractMcpBearerToken, serializeSessionStateCookie, type SessionUser } from "./session.js";
 import { listTemplates, useTemplate } from "./templates.js";
 
@@ -315,7 +328,12 @@ const QUESTION_ITEM_SCHEMA = {
     story: { type: "string", maxLength: 6000, description: "Teks bacaan/cerita/stimulus (mendukung Markdown & tabel)" },
     image: { type: ["string", "null"], description: "URL gambar internal (/api/img/<uuid>) jika sudah diunggah" },
     options: { type: "array", items: { type: "string", maxLength: 500 }, description: "Pilihan jawaban (2-8 item untuk multiple_choice/multiple_select)" },
-    correctIndex: { type: "integer", minimum: 0, description: "Indeks kunci jawaban (mulai 0) untuk multiple_choice atau true_false (0=Benar, 1=Salah)" },
+    correctIndex: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "Indeks kunci jawaban (mulai 0) untuk multiple_choice atau true_false (0=Benar, 1=Salah). WAJIB sebarkan correctIndex secara merata ke seluruh opsi (0/A, 1/B, 2/C, 3/D), JANGAN selalu 0 (A).",
+    },
     correctIndices: { type: "array", items: { type: "integer", minimum: 0 }, description: "Daftar indeks kunci jawaban benar (mulai 0) untuk multiple_select" },
     acceptedAnswers: { type: "array", items: { type: "string", maxLength: 200 }, description: "Daftar variasi jawaban benar (1-10 item) untuk short_answer, fill_blank, atau numeric" },
     matchPairs: {
@@ -332,7 +350,11 @@ const QUESTION_ITEM_SCHEMA = {
     },
     orderItems: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Daftar item (2-10 item) untuk format ordering" },
     correctOrder: { type: "array", items: { type: "integer", minimum: 0 }, description: "Urutan indeks benar (permutasi 0..N-1) untuk format ordering" },
-    explanation: { type: "string", maxLength: 2000, description: "Pembahasan / penjelasan jawaban" },
+    explanation: {
+      type: "string",
+      maxLength: 2000,
+      description: "Pembahasan / penjelasan jawaban berdasarkan konsep atau isi jawaban (jangan menyebut huruf opsi A/B/C/D)",
+    },
     rubric: { type: "string", maxLength: 2000, description: "Rubrik penilaian (khusus format essay)" },
     points: { type: "integer", minimum: 1, maximum: 100, default: 1, description: "Bobot nilai soal (integer 1-100)" },
   },
@@ -342,7 +364,7 @@ const QUESTION_ITEM_SCHEMA = {
 const REMOTE_TOOLS = [
   {
     name: "whoami",
-    description: "Cek akun Google Ulanganku yang sedang terhubung dengan MCP.",
+    description: "Cek akun Google Ulanganku yang sedang terhubung dengan MCP beserta status akses PRO.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -367,7 +389,7 @@ const REMOTE_TOOLS = [
   },
   {
     name: "create_exam",
-    description: "Buat draf ulangan baru di dashboard akun Google pengguna yang sedang login, lengkap dengan metadata dan daftar soal awal (mendukung 9 format soal + soal cerita/tabel Markdown).",
+    description: "Buat draf ulangan baru di dashboard akun Google pengguna yang sedang login, lengkap dengan metadata, pengaturan lanjutan, banner (PRO), dan daftar soal awal (mendukung 9 format soal + soal cerita/tabel Markdown). Kunci pilihan ganda otomatis diseimbangkan merata antar opsi A/B/C/D kecuali preserveOptionOrder=true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -378,7 +400,9 @@ const REMOTE_TOOLS = [
         shuffle: { type: "boolean", default: false },
         showScore: { type: "boolean", default: true },
         allowRetake: { type: "boolean", default: false },
-        maxAttempts: { type: "integer", minimum: 0, maximum: 99, default: 0 },
+        maxAttempts: { type: "integer", minimum: 0, maximum: 99, default: 0, description: "Batas percobaan (0 = tanpa batas, atau minimal 2 jika allowRetake aktif)" },
+        bannerUrl: { type: ["string", "null"], description: "URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk tanpa banner)" },
+        preserveOptionOrder: { type: "boolean", default: false, description: "Set true hanya jika urutan opsi pilihan ganda tidak boleh diseimbangkan otomatis" },
         questions: { type: "array", maxItems: 200, items: QUESTION_ITEM_SCHEMA },
       },
       required: ["title"],
@@ -386,11 +410,12 @@ const REMOTE_TOOLS = [
   },
   {
     name: "add_questions",
-    description: "Tambahkan satu atau beberapa soal baru ke ulangan yang sudah ada (ditolak jika sudah ada murid yang mengerjakan).",
+    description: "Tambahkan satu atau beberapa soal baru ke ulangan yang sudah ada (ditolak jika sudah ada murid yang mengerjakan). Kunci jawaban pilihan ganda diseimbangkan terhadap soal yang sudah ada kecuali preserveOptionOrder=true.",
     inputSchema: {
       type: "object",
       properties: {
         examId: { type: "string", format: "uuid" },
+        preserveOptionOrder: { type: "boolean", default: false, description: "Set true hanya jika urutan opsi pilihan ganda tidak boleh diseimbangkan otomatis" },
         questions: { type: "array", minItems: 1, maxItems: 200, items: QUESTION_ITEM_SCHEMA },
       },
       required: ["examId", "questions"],
@@ -398,7 +423,7 @@ const REMOTE_TOOLS = [
   },
   {
     name: "update_exam",
-    description: "Perbarui metadata ulangan (judul, kelas, durasi, petunjuk, pengaturan) dan/atau ganti daftar soalnya.",
+    description: "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
     inputSchema: {
       type: "object",
       properties: {
@@ -411,7 +436,29 @@ const REMOTE_TOOLS = [
         showScore: { type: "boolean" },
         allowRetake: { type: "boolean" },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99 },
+        bannerUrl: { type: ["string", "null"], description: "URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk menghapus banner)" },
+        preserveOptionOrder: { type: "boolean", default: false, description: "Set true hanya jika urutan opsi pilihan ganda baru tidak boleh diseimbangkan otomatis" },
         questions: { type: "array", maxItems: 200, items: QUESTION_ITEM_SCHEMA },
+      },
+      required: ["examId"],
+    },
+  },
+  {
+    name: "update_exam_settings",
+    description: "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        examId: { type: "string", format: "uuid" },
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        className: { type: "string", maxLength: 40 },
+        durationMin: { type: "integer", minimum: 1, maximum: 600 },
+        instructions: { type: "string", maxLength: 2000 },
+        shuffle: { type: "boolean" },
+        showScore: { type: "boolean" },
+        allowRetake: { type: "boolean" },
+        maxAttempts: { type: "integer", minimum: 0, maximum: 99, description: "0 = tanpa batas, atau 2–99 jika allowRetake aktif" },
+        bannerUrl: { type: ["string", "null"], description: "URL gambar banner (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)" },
       },
       required: ["examId"],
     },
@@ -470,13 +517,64 @@ const REMOTE_TOOLS = [
       required: ["templateId"],
     },
   },
+  {
+    name: "list_images",
+    description: "Lihat daftar gambar yang pernah diunggah milik akun ini (/api/img/<uuid>) untuk dipakai pada banner ulangan, logo sekolah, atau gambar soal.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 30 },
+      },
+    },
+  },
+  {
+    name: "upload_image",
+    description: "Unggah gambar baru (JPG, PNG, atau WebP maksimal 1,5 MB) agar mendapat URL /api/img/<uuid> untuk banner ulangan, logo sekolah, atau gambar soal.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dataUrl: { type: "string", description: "Data URL gambar (data:image/jpeg|png|webp;base64,...)" },
+        base64: { type: "string", description: "Base64 mentah gambar (jika tidak mengirim dataUrl)" },
+        mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"], description: "MIME type jika mengirim field base64" },
+        filename: { type: "string", maxLength: 80, description: "Nama file opsional" },
+      },
+    },
+  },
+  {
+    name: "get_pro_settings",
+    description: "Lihat status akses PRO akun, branding halaman ulangan (nama sekolah, warna aksen, logo), dan konfigurasi AI kustom.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "update_pro_branding",
+    description: "Ubah branding PRO halaman ulangan murid (nama sekolah, warna aksen hex, logo sekolah /api/img/<uuid>). Khusus akun PRO.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        schoolName: { type: "string", maxLength: 60, description: "Nama sekolah yang tampil di header halaman ulangan" },
+        accent: { type: ["string", "null"], description: "Warna aksen hex (#RRGGBB, kontras minimal 3:1 terhadap putih) atau null untuk reset" },
+        logoUrl: { type: ["string", "null"], description: "URL logo (/api/img/<uuid>) atau null untuk menghapus" },
+      },
+    },
+  },
+  {
+    name: "update_pro_ai_config",
+    description: "Ubah konfigurasi asisten AI PRO (aktifkan topik bebas dan atur customPrompt bergaya Markdown/README.md). Khusus akun PRO.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        enabled: { type: "boolean", description: "Aktifkan topik percakapan kustom" },
+        customPrompt: { type: "string", maxLength: 6000, description: "Instruksi & topik AI kustom (Markdown, maksimal 6000 karakter)" },
+      },
+    },
+  },
 ];
 
 const QUESTION_SCHEMA_DOC = [
-  "# Skema Soal Ulanganku",
+  "# Skema Soal & Pengaturan Ulanganku",
   "",
   "## Format Soal (9 Tipe Jawaban)",
-  "- `multiple_choice`: `options` (2-8 string), `correctIndex` (integer 0..N-1).",
+  "- `multiple_choice`: `options` (2-8 string), `correctIndex` (integer 0..N-1). **Penting:** sebarkan `correctIndex` secara merata ke seluruh opsi (0/A, 1/B, 2/C, 3/D), JANGAN menumpuk jawaban pada indeks 0 (A). Server juga menyeimbangkan posisi kunci jawaban secara otomatis kecuali `preserveOptionOrder: true`.",
   "- `multiple_select`: `options` (2-8 string), `correctIndices` (array integer unik 0..N-1, minimal 1).",
   "- `true_false`: `correctIndex` (0 = Benar, 1 = Salah). `options` otomatis diisi `['Benar', 'Salah']`.",
   "- `short_answer`: `acceptedAnswers` (1-10 string variasi jawaban benar).",
@@ -485,11 +583,17 @@ const QUESTION_SCHEMA_DOC = [
   "- `essay`: `rubric` (panduan penilaian untuk guru/AI grader).",
   "- `matching`: `matchPairs` (2-10 objek `{ left, right }`).",
   "- `ordering`: `orderItems` (2-10 string) dan `correctOrder` (permutasi indeks 0..N-1).",
+  "- `explanation`: tulis pembahasan berdasarkan konsep/isi jawaban benar tanpa menyebut huruf opsi (A/B/C/D).",
   "",
   "## Soal Berbasis Cerita / Bacaan",
   "- Isi field `story` dengan teks bacaan lengkap dan set `kind: 'story'`.",
   "- `story` mendukung format Markdown (tebal, miring, daftar, kutipan, serta **tabel Markdown** `| Kolom 1 | Kolom 2 |\\n| --- | --- |\\n| ... | ... |`) yang akan dirender sebagai tabel HTML rapi untuk siswa.",
   "- `format` tetap menentukan bentuk jawaban (misal `kind: 'story'`, `format: 'multiple_choice'`).",
+  "",
+  "## Pengaturan Lanjutan Ulangan & Fitur PRO",
+  "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
+  "- Gunakan `upload_image` / `list_images` untuk mengelola gambar `/api/img/<uuid>` (banner ulangan, logo sekolah, atau gambar soal).",
+  "- Gunakan `get_pro_settings`, `update_pro_branding`, dan `update_pro_ai_config` untuk memeriksa status PRO serta mengatur branding sekolah & konfigurasi AI PRO.",
   "",
   "## Batasan",
   "- Maksimal 200 soal per ulangan.",
@@ -529,7 +633,7 @@ function prepareQuestionsForSanitize(rawItems: unknown): Question[] {
 async function loadOwnedExam(examId: string, userId: string) {
   if (!UUID_RE.test(examId)) throw new HttpError(404, "Ulangan tidak ditemukan.");
   const rows = await q(
-    `SELECT e.*, (SELECT count(*)::int FROM submissions s WHERE s.exam_id = e.id) AS participants_n
+    `SELECT e.*, (SELECT count(DISTINCT s.device_id)::int FROM submissions s WHERE s.exam_id = e.id) AS participants_n
      FROM exams e WHERE e.id = $1 AND e.owner_id = $2`,
     [examId, userId],
   );
@@ -553,7 +657,7 @@ async function assertOwnImages(questions: Question[], userId: string) {
 
 async function callRemoteTool(name: string, args: Record<string, any>, user: SessionUser, origin: string) {
   if (name === "whoami") {
-    return { connected: true, site: origin, user };
+    return { connected: true, site: origin, user, pro: await getProSummary(user) };
   }
 
   if (name === "list_exams") {
@@ -590,10 +694,20 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
       throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
     }
+    if (allowRetake && maxAttempts === 1) {
+      throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+    }
+
+    let bannerUrl: string | null = null;
+    if (args.bannerUrl !== undefined && args.bannerUrl !== null && args.bannerUrl !== "") {
+      if (!(await isProUser(user.id))) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
+      bannerUrl = await assertOwnImageUrl(args.bannerUrl, user.id);
+    }
 
     let questions: Question[];
     if (Array.isArray(args.questions) && args.questions.length > 0) {
-      questions = prepareQuestionsForSanitize(args.questions);
+      const prepared = prepareQuestionsForSanitize(args.questions);
+      questions = args.preserveOptionOrder === true ? prepared : balanceAnswerPositions(prepared, []);
       await assertOwnImages(questions, user.id);
     } else {
       questions = [
@@ -615,9 +729,9 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     }
 
     const rows = await q(
-      `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, questions)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) RETURNING *`,
-      [user.id, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions)],
+      `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, banner_url, questions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING *`,
+      [user.id, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
     );
     const exam = { ...toExam(rows[0]), participants: 0 };
     return {
@@ -625,6 +739,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
       site: origin,
       owner: { email: user.email, name: user.name },
       editorUrl: `${origin}/dashboard/ulangan/${exam.id}`,
+      answerKeyDistribution: summarizeAnswerDistribution(exam.questions),
       exam,
     };
   }
@@ -638,13 +753,14 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     if (!Array.isArray(args.questions) || args.questions.length === 0) {
       throw new HttpError(400, "Daftar soal wajib diisi.");
     }
-    const incoming = prepareQuestionsForSanitize(args.questions);
     const existing =
       current.questions.length === 1 &&
       !current.questions[0].text.trim() &&
       current.questions[0].options.every((o) => !o.trim())
         ? []
         : current.questions;
+    const prepared = prepareQuestionsForSanitize(args.questions);
+    const incoming = args.preserveOptionOrder === true ? prepared : balanceAnswerPositions(prepared, existing);
     const merged = sanitizeQuestions([...existing, ...incoming]);
     await assertOwnImages(merged, user.id);
 
@@ -656,6 +772,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     const updated = await loadOwnedExam(examId, user.id);
     return {
       message: `${incoming.length} soal berhasil ditambahkan (total ${updated.questions.length} soal).`,
+      answerKeyDistribution: summarizeAnswerDistribution(updated.questions),
       exam: updated,
     };
   }
@@ -678,6 +795,18 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
       throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
     }
+    if (allowRetake && maxAttempts === 1) {
+      throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+    }
+
+    let bannerUrl: string | null = current.bannerUrl;
+    if (args.bannerUrl !== undefined) {
+      if (!args.bannerUrl) bannerUrl = null;
+      else if (args.bannerUrl !== current.bannerUrl) {
+        if (!(await isProUser(user.id))) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
+        bannerUrl = await assertOwnImageUrl(args.bannerUrl, user.id);
+      }
+    }
 
     let nextQuestions = current.questions;
     if (args.questions !== undefined) {
@@ -685,19 +814,104 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
       if (current.participants > 0 && JSON.stringify(sanitized) !== JSON.stringify(current.questions)) {
         throw new HttpError(409, "Soal terkunci karena sudah ada murid yang mengerjakan.");
       }
-      await assertOwnImages(sanitized, user.id);
-      nextQuestions = sanitized;
+      if (args.preserveOptionOrder !== true) {
+        const isBlankPlaceholder =
+          current.questions.length === 1 &&
+          !current.questions[0].text.trim() &&
+          current.questions[0].options.every((o) => !o.trim());
+        if (isBlankPlaceholder) {
+          nextQuestions = balanceAnswerPositions(sanitized, []);
+        } else {
+          const existingIds = new Set(current.questions.map((q) => q.id));
+          const untouchedExisting = sanitized.filter((q) => existingIds.has(q.id));
+          const newlyAdded = sanitized.filter((q) => !existingIds.has(q.id));
+          if (newlyAdded.length > 0 && isSkewedMultipleChoiceBatch(newlyAdded)) {
+            const balancedNew = balanceAnswerPositions(newlyAdded, untouchedExisting);
+            let newIdx = 0;
+            nextQuestions = sanitized.map((q) => (existingIds.has(q.id) ? q : balancedNew[newIdx++]));
+          } else {
+            nextQuestions = sanitized;
+          }
+        }
+      } else {
+        nextQuestions = sanitized;
+      }
+      await assertOwnImages(nextQuestions, user.id);
     }
 
     await q(
       `UPDATE exams
        SET title = $1, class_name = $2, duration_min = $3, instructions = $4,
            shuffle = $5, show_score = $6, allow_retake = $7, max_attempts = $8,
-           questions = $9::jsonb, updated_at = now()
-       WHERE id = $10 AND owner_id = $11`,
-      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(nextQuestions), examId, user.id],
+           banner_url = $9, questions = $10::jsonb, updated_at = now()
+       WHERE id = $11 AND owner_id = $12`,
+      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(nextQuestions), examId, user.id],
     );
-    return { message: "Ulangan berhasil diperbarui.", exam: await loadOwnedExam(examId, user.id) };
+    const updated = await loadOwnedExam(examId, user.id);
+    return {
+      message: "Ulangan berhasil diperbarui.",
+      answerKeyDistribution: summarizeAnswerDistribution(updated.questions),
+      exam: updated,
+    };
+  }
+
+  if (name === "update_exam_settings") {
+    const examId = String(args.examId ?? "");
+    const current = await loadOwnedExam(examId, user.id);
+    const title = String(args.title ?? current.title).trim().slice(0, 120);
+    if (!title) throw new HttpError(400, "Judul ulangan wajib diisi.");
+    const className = String(args.className ?? current.className).trim().slice(0, 40);
+    const instructions = String(args.instructions ?? current.instructions ?? "").trim().slice(0, 2000);
+    const durationMin = Number(args.durationMin ?? current.durationMin);
+    if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600) {
+      throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
+    }
+    const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : current.shuffle;
+    const showScore = typeof args.showScore === "boolean" ? args.showScore : current.showScore;
+    const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : current.allowRetake;
+    const maxAttempts = Number(args.maxAttempts ?? current.maxAttempts);
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
+      throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
+    }
+    if (allowRetake && maxAttempts === 1) {
+      throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+    }
+
+    const proActive = await isProUser(user.id);
+    let bannerUrl: string | null = current.bannerUrl;
+    if (args.bannerUrl !== undefined) {
+      if (!args.bannerUrl) bannerUrl = null;
+      else if (args.bannerUrl !== current.bannerUrl) {
+        if (!proActive) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
+        bannerUrl = await assertOwnImageUrl(args.bannerUrl, user.id);
+      }
+    }
+
+    await q(
+      `UPDATE exams
+       SET title = $1, class_name = $2, duration_min = $3, instructions = $4,
+           shuffle = $5, show_score = $6, allow_retake = $7, max_attempts = $8,
+           banner_url = $9, updated_at = now()
+       WHERE id = $10 AND owner_id = $11`,
+      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, examId, user.id],
+    );
+    const updated = await loadOwnedExam(examId, user.id);
+    return {
+      message: "Pengaturan lanjutan ulangan berhasil diperbarui.",
+      proActive,
+      settings: {
+        title: updated.title,
+        className: updated.className,
+        durationMin: updated.durationMin,
+        instructions: updated.instructions,
+        shuffle: updated.shuffle,
+        showScore: updated.showScore,
+        allowRetake: updated.allowRetake,
+        maxAttempts: updated.maxAttempts,
+        bannerUrl: updated.bannerUrl,
+      },
+      exam: updated,
+    };
   }
 
   if (name === "delete_question") {
@@ -764,6 +978,61 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     };
   }
 
+  if (name === "list_images") {
+    const limit = Number.isInteger(args.limit) ? Number(args.limit) : 30;
+    return listUserImages(user.id, limit);
+  }
+
+  if (name === "upload_image") {
+    let resolvedDataUrl = typeof args.dataUrl === "string" ? args.dataUrl.trim() : "";
+    if (!resolvedDataUrl && typeof args.base64 === "string" && args.base64.trim()) {
+      const mimeType = typeof args.mimeType === "string" ? args.mimeType.trim().toLowerCase() : "";
+      if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+        throw new HttpError(400, "mimeType wajib diisi (image/jpeg, image/png, atau image/webp) saat mengirim base64.");
+      }
+      resolvedDataUrl = `data:${mimeType};base64,${args.base64.trim().replace(/\s+/g, "")}`;
+    }
+    if (!resolvedDataUrl) {
+      throw new HttpError(400, "Kirim dataUrl atau pasangan base64 + mimeType.");
+    }
+    const saved = await saveUploadedImage(user.id, resolvedDataUrl, args.filename);
+    return { message: "Gambar berhasil diunggah.", ...saved };
+  }
+
+  if (name === "get_pro_settings") {
+    const [pro, brandingRes, aiRes] = await Promise.all([
+      getProSummary(user),
+      getBranding(user),
+      getProAiConfig(user),
+    ]);
+    return {
+      pro,
+      branding: brandingRes.branding,
+      aiConfig: aiRes.config,
+    };
+  }
+
+  if (name === "update_pro_branding") {
+    const current = (await getBranding(user)).branding;
+    const merged = {
+      schoolName: args.schoolName !== undefined ? args.schoolName : current.schoolName,
+      accent: args.accent !== undefined ? args.accent : current.accent,
+      logoUrl: args.logoUrl !== undefined ? args.logoUrl : current.logoUrl,
+    };
+    const updated = await saveBranding(user, merged);
+    return { message: "Branding PRO berhasil diperbarui.", ...updated };
+  }
+
+  if (name === "update_pro_ai_config") {
+    const current = (await getProAiConfig(user)).config;
+    const merged = {
+      enabled: args.enabled !== undefined ? Boolean(args.enabled) : current.enabled,
+      customPrompt: args.customPrompt !== undefined ? args.customPrompt : current.customPrompt,
+    };
+    const updated = await saveProAiConfig(user, merged);
+    return { message: "Konfigurasi AI PRO berhasil diperbarui.", ...updated };
+  }
+
   throw new HttpError(404, `Tool tidak dikenal: ${name}`);
 }
 
@@ -790,9 +1059,9 @@ async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string)
         result: {
           protocolVersion,
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "ulanganku-mcp", version: "1.2.0" },
+          serverInfo: { name: "ulanganku-mcp", version: "1.3.0" },
           instructions:
-            "Gunakan tool Ulanganku untuk membuat dan mengelola soal ulangan langsung di dashboard akun Google pengguna. Baca resource `ulanganku://question-schema` bila perlu referensi format 9 tipe soal dan tabel Markdown pada `story`.",
+            "Gunakan tool Ulanganku untuk membuat dan mengelola soal ulangan serta pengaturan lanjutannya (dapat mengulang, batas percobaan, acak soal, tampilkan nilai, dan banner/branding khusus akun PRO) langsung di dashboard akun Google pengguna. Untuk soal pilihan ganda, selalu sebarkan correctIndex secara merata ke A/B/C/D dan jangan menyebut huruf opsi di explanation. Baca resource `ulanganku://question-schema` untuk referensi lengkap.",
         },
       };
     }

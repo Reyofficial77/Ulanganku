@@ -44,7 +44,8 @@ type IconName =
   | "sun"
   | "moon"
   | "monitor"
-  | "globe";
+  | "globe"
+  | "code";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -233,6 +234,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
         <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14.5 14.5 0 0 0 0 18M12 3a14.5 14.5 0 0 1 0 18" />
       </>
     ),
+    code: <path d="m8 9-4 3 4 3M16 9l4 3-4 3M13 6l-2 12" />,
   };
 
   return (

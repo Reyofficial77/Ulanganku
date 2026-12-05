@@ -65,7 +65,35 @@ const SCHEMA = [
   `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS attempt INT NOT NULL DEFAULT 1`,
   `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS grades JSONB NOT NULL DEFAULT '{}'::jsonb`,
   `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS pending INT NOT NULL DEFAULT 0`,
+  `DO $$
+   DECLARE r record;
+   BEGIN
+     IF EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'submissions' AND column_name = 'attempt_no'
+     ) THEN
+       UPDATE submissions SET attempt = GREATEST(attempt, attempt_no) WHERE attempt_no IS NOT NULL;
+     END IF;
+     FOR r IN
+       SELECT conname FROM pg_constraint
+       WHERE conrelid = 'submissions'::regclass AND contype = 'u'
+     LOOP
+       EXECUTE format('ALTER TABLE submissions DROP CONSTRAINT IF EXISTS %I', r.conname);
+     END LOOP;
+     FOR r IN
+       SELECT i.relname AS indexname
+       FROM pg_index ix
+       JOIN pg_class i ON i.oid = ix.indexrelid
+       WHERE ix.indrelid = 'submissions'::regclass
+         AND ix.indisunique
+         AND NOT ix.indisprimary
+         AND i.relname <> 'submissions_attempt_idx'
+     LOOP
+       EXECUTE format('DROP INDEX IF EXISTS %I', r.indexname);
+     END LOOP;
+   END $$`,
   `ALTER TABLE submissions DROP CONSTRAINT IF EXISTS submissions_exam_id_device_id_key`,
+  `DROP INDEX IF EXISTS submissions_exam_device_attempt_idx`,
   `CREATE UNIQUE INDEX IF NOT EXISTS submissions_attempt_idx ON submissions (exam_id, device_id, attempt)`,
   `CREATE TABLE IF NOT EXISTS login_codes (
     code_hash TEXT PRIMARY KEY,
@@ -204,12 +232,23 @@ const SCHEMA = [
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {
-    const rows = (await c.query("SELECT version FROM schema_meta WHERE id = 1", [])) as unknown as Row[];
-    return Boolean(rows[0] && Number(rows[0].version) >= SCHEMA_VERSION);
+    const rows = (await c.query(
+      `SELECT version,
+              (to_regclass('submissions_attempt_idx') IS NOT NULL) AS has_attempt_idx,
+              (to_regclass('submissions_exam_device_attempt_idx') IS NULL) AS legacy_idx_gone
+         FROM schema_meta WHERE id = 1`,
+      [],
+    )) as unknown as Row[];
+    return Boolean(
+      rows[0] &&
+      Number(rows[0].version) >= SCHEMA_VERSION &&
+      rows[0].has_attempt_idx === true &&
+      rows[0].legacy_idx_gone === true,
+    );
   } catch {
     return false; // schema_meta belum ada
   }

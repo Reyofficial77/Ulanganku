@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { HttpError } from "./http.js";
 
 export type Format = "multiple_choice" | "multiple_select" | "true_false" | "short_answer" | "fill_blank" | "essay" | "matching" | "ordering" | "numeric";
@@ -397,3 +398,120 @@ export const SUMMARY_SQL = `
          ) b) AS avg_score
   FROM exams e
 `;
+
+/* --------------------- Penyeimbang Kunci Jawaban --------------------- */
+
+const POSITIONAL_OPTION_RE =
+  /\b(?:semua\s+(?:jawaban|pilihan|pernyataan|opsi)?\s*(?:di\s*atas|di\s*bawah|benar|salah|tepat)|tidak\s+ada\s+(?:jawaban\s+)?(?:yang\s+)?benar|bukan\s+salah\s+satu|keduanya\s+(?:benar|salah)|all\s+of\s+the\s+above|none\s+of\s+the\s+above|both\s+[a-h]\s+and\s+[a-h])\b|(?:^|[\s(])[A-H](?:\s*,\s*[A-H])*\s+(?:dan|&|and|atau|or)\s+[A-H](?:$|[\s).,])/i;
+
+const EXPLANATION_LETTER_RE =
+  /\b(?:opsi|pilihan|jawaban|huruf|option|choice|answer)\s+(?:yang\s+benar\s+(?:adalah\s+)?)?["'‘“(]?[A-H]["'’”)]?(?:\b|[.,;:])/i;
+
+function shuffleArray<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function hasPositionalConstraint(question: Question): boolean {
+  return (
+    question.options.some((opt) => POSITIONAL_OPTION_RE.test(opt)) ||
+    EXPLANATION_LETTER_RE.test(question.explanation ?? "")
+  );
+}
+
+/**
+ * Menyeimbangkan posisi kunci jawaban pilihan ganda (A/B/C/D/...) dan mengacak opsi
+ * multiple_select tanpa mengubah isi jawaban benar, sambil menghindari pengulangan beruntun
+ * dan menjaga soal yang opsinya bergantung pada urutan/huruf tetap utuh.
+ */
+export function balanceAnswerPositions(questions: Question[], existing: Question[] = []): Question[] {
+  const counts = new Array<number>(8).fill(0);
+  const lastIndices: number[] = [];
+
+  for (const q of existing) {
+    if (q.format === "multiple_choice" && q.options.length >= 2 && q.correctIndex >= 0 && q.correctIndex < q.options.length) {
+      counts[q.correctIndex] += 1;
+      lastIndices.push(q.correctIndex);
+    }
+  }
+
+  return questions.map((q) => {
+    if (q.format === "multiple_choice" && q.options.length >= 2) {
+      const safeIndex = q.correctIndex >= 0 && q.correctIndex < q.options.length ? q.correctIndex : 0;
+      if (hasPositionalConstraint(q)) {
+        counts[safeIndex] += 1;
+        lastIndices.push(safeIndex);
+        return { ...q };
+      }
+
+      const indices = Array.from({ length: q.options.length }, (_, i) => i);
+      const minCount = Math.min(...indices.map((i) => counts[i]));
+      let pool = indices.filter((i) => counts[i] === minCount);
+
+      if (lastIndices.length > 0) {
+        const prev = lastIndices[lastIndices.length - 1];
+        const withoutPrev = pool.filter((i) => i !== prev);
+        if (withoutPrev.length >= 1) {
+          pool = withoutPrev;
+        } else if (lastIndices.length >= 2 && lastIndices[lastIndices.length - 2] === prev && indices.length > 1) {
+          const expanded = indices.filter((i) => i !== prev && counts[i] <= minCount + 1);
+          if (expanded.length >= 1) pool = expanded;
+        }
+      }
+
+      const targetIndex = pool[randomInt(pool.length)];
+      const correctOption = q.options[safeIndex];
+      const distractors = shuffleArray(q.options.filter((_, idx) => idx !== safeIndex));
+      const nextOptions = [...distractors];
+      nextOptions.splice(targetIndex, 0, correctOption);
+
+      counts[targetIndex] += 1;
+      lastIndices.push(targetIndex);
+      return { ...q, options: nextOptions, correctIndex: targetIndex };
+    }
+
+    if (q.format === "multiple_select" && q.options.length >= 2 && (q.correctIndices?.length ?? 0) > 0) {
+      if (hasPositionalConstraint(q)) {
+        return { ...q };
+      }
+      const perm = shuffleArray(Array.from({ length: q.options.length }, (_, i) => i));
+      const nextOptions = perm.map((oldIdx) => q.options[oldIdx]);
+      const correctSet = new Set(q.correctIndices);
+      const nextCorrectIndices = perm
+        .map((oldIdx, newIdx) => (correctSet.has(oldIdx) ? newIdx : -1))
+        .filter((idx) => idx >= 0);
+      return { ...q, options: nextOptions, correctIndices: nextCorrectIndices };
+    }
+
+    return { ...q };
+  });
+}
+
+export function isSkewedMultipleChoiceBatch(questions: Question[]): boolean {
+  const mcqs = questions.filter((q) => q.format === "multiple_choice" && q.options.length >= 2);
+  if (mcqs.length < 3) return false;
+  const counts = new Map<number, number>();
+  for (const q of mcqs) {
+    counts.set(q.correctIndex, (counts.get(q.correctIndex) ?? 0) + 1);
+  }
+  const maxCount = Math.max(...counts.values());
+  return maxCount / mcqs.length >= 0.65;
+}
+
+export function summarizeAnswerDistribution(questions: Question[]): Record<string, number> {
+  const counts = new Map<string, number>();
+  for (const q of questions) {
+    if (q.format !== "multiple_choice" || q.options.length < 2) continue;
+    const letter = String.fromCharCode(65 + Math.max(0, Math.min(7, q.correctIndex)));
+    counts.set(letter, (counts.get(letter) ?? 0) + 1);
+  }
+  const out: Record<string, number> = {};
+  for (const key of [...counts.keys()].sort()) {
+    out[key] = counts.get(key)!;
+  }
+  return out;
+}

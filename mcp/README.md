@@ -69,17 +69,23 @@ pnpm run mcp:build
 ### Pengelolaan Ulangan & Soal (Remote & Lokal)
 | Tool | Fungsi |
 |---|---|
-| `whoami` | Melihat akun Google Ulanganku yang sedang tersambung |
+| `whoami` | Melihat akun Google Ulanganku yang sedang tersambung beserta status akses PRO |
 | `list_exams` | Melihat daftar ulangan milik akun Google yang sedang login |
 | `get_exam` | Membaca detail & seluruh soal dari satu ulangan |
-| `create_exam` | Membuat draf ulangan baru beserta soal (9 format + soal cerita & tabel Markdown) |
-| `add_questions` | Menambahkan soal baru ke ulangan yang sudah ada |
-| `update_exam` | Memperbarui metadata ulangan dan/atau daftar soal |
+| `create_exam` | Membuat draf ulangan baru beserta soal (9 format + soal cerita & tabel Markdown), pengaturan lanjutan, dan banner (PRO) |
+| `add_questions` | Menambahkan soal baru ke ulangan yang sudah ada (dengan penyeimbangan kunci jawaban otomatis) |
+| `update_exam` | Memperbarui metadata/pengaturan ulangan (termasuk banner PRO) dan/atau daftar soal |
+| `update_exam_settings` | Mengedit pengaturan lanjutan ulangan (durasi, kelas, petunjuk, acak soal, tampilkan nilai, boleh mengulang, batas percobaan, banner PRO) tanpa menyentuh soal |
 | `delete_question` | Menghapus satu soal dari ulangan |
 | `publish_exam` | Memvalidasi & menerbitkan ulangan dengan slug publik |
 | `close_exam` | Menutup ulangan yang sedang aktif |
 | `list_templates` | Mencari template ulangan bawaan maupun pribadi |
 | `create_exam_from_template` | Membuat draf ulangan dari template |
+| `list_images` | Melihat daftar gambar milik akun (`/api/img/<uuid>`) |
+| `upload_image` | Mengunggah gambar baru (JPG/PNG/WebP) untuk banner ulangan, logo sekolah, atau gambar soal |
+| `get_pro_settings` | Melihat status PRO, branding sekolah, dan konfigurasi AI kustom |
+| `update_pro_branding` | Mengatur branding sekolah PRO (nama sekolah, warna aksen, logo) |
+| `update_pro_ai_config` | Mengatur konfigurasi topik AI kustom (khusus PRO) |
 
 *Tambahan khusus mode `stdio` lokal: `login_google`, `complete_login`, `logout_google`.*
 

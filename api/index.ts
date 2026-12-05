@@ -17,7 +17,8 @@ import { buildAuthUrl, exchangeCode } from "./_lib/google.js";
 import { completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
 import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateContent, validateGeminiModel } from "./_lib/gemini.js";
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
-import { formatDocsForPrompt, processAttachments, safeUploadName, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
+import { formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
+import { listUserImages, saveUploadedImage } from "./_lib/images.js";
 import { assertOwnImageUrl, chooseMethod, claimTrial, createOrder, startExamGeneration, generateExamBatch, getBranding, getOrder, getProAiConfig, isProUser, loadActiveProAiConfig, requirePro, proStatus, saveBranding, saveProAiConfig, suggestTitle } from "./_lib/pro.js";
 import type { SessionUser } from "./_lib/session.js";
 import { createTemplate, deleteTemplate, duplicateTemplate, getTemplateBySlug, listTemplates, updateTemplate, useTemplate } from "./_lib/templates.js";
@@ -498,6 +499,9 @@ async function route(ctx: Ctx) {
     [user.id, user.email, user.name || user.email.split("@")[0], user.picture],
   );
 
+  if (a === "images" && !b && method === "GET") {
+    return json(res, 200, await listUserImages(user.id, Number(ctx.url.searchParams.get("limit")) || 30));
+  }
   if (a === "images" && !b && method === "POST") return uploadImage(ctx, user.id);
 
   if (a === "templates") {
@@ -946,38 +950,9 @@ async function gradeDashboardAi(ctx: Ctx, userId: string) {
 
 /* --------------------------------- Gambar ------------------------------- */
 
-const IMAGE_MAX_BYTES = 1_500_000;
-const IMAGE_QUOTA = 400;
-
-function detectMime(buffer: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
-  if (buffer.length > 12 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
-  if (buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
-  if (buffer.length > 12 && buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WEBP") return "image/webp";
-  return null;
-}
-
 async function uploadImage(ctx: Ctx, userId: string) {
-  const dataUrl = String(ctx.body.dataUrl ?? "");
-  const match = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
-  if (!match) throw new HttpError(400, "Format gambar harus JPG, PNG, atau WebP.");
-  const buffer = Buffer.from(match[1], "base64");
-  if (buffer.length > IMAGE_MAX_BYTES) throw new HttpError(413, "Ukuran gambar maksimal 1,5 MB.");
-  const mime = detectMime(buffer);
-  if (!mime) throw new HttpError(400, "File bukan gambar yang valid.");
-
-  const [count] = await q("SELECT count(*)::int AS n FROM images WHERE owner_id = $1", [userId]);
-  if (Number(count.n) >= IMAGE_QUOTA) throw new HttpError(400, "Batas jumlah gambar tercapai.");
-
-  // Nama file dari klien harus berformat Ulanganku_UserFile_NN.ext; jika tidak, server membuat nama pengganti.
-  const filename = safeUploadName(ctx.body.filename, Number(count.n) + 1, mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg");
-  const rows = await q("INSERT INTO images (owner_id, mime, data, size, filename) VALUES ($1, $2, $3, $4, $5) RETURNING id", [
-    userId,
-    mime,
-    match[1],
-    buffer.length,
-    filename,
-  ]);
-  return json(ctx.res, 201, { url: `/api/img/${rows[0].id}` });
+  const saved = await saveUploadedImage(userId, ctx.body.dataUrl, ctx.body.filename);
+  return json(ctx.res, 201, { url: saved.url });
 }
 
 async function serveImage(ctx: Ctx, id: string) {
@@ -998,7 +973,7 @@ async function serveImage(ctx: Ctx, id: string) {
 async function loadExam(id: string, userId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Ulangan tidak ditemukan.");
   const rows = await q(
-    `SELECT e.*, (SELECT count(*)::int FROM submissions s WHERE s.exam_id = e.id) AS participants_n
+    `SELECT e.*, (SELECT count(DISTINCT s.device_id)::int FROM submissions s WHERE s.exam_id = e.id) AS participants_n
      FROM exams e WHERE e.id = $1 AND e.owner_id = $2`,
     [id, userId],
   );
@@ -1021,6 +996,15 @@ async function createExam(ctx: Ctx, userId: string) {
   const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 0;
   if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
     throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
+  }
+  if (allowRetake && maxAttempts === 1) {
+    throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
+  }
+
+  let bannerUrl: string | null = null;
+  if (body.bannerUrl !== undefined && body.bannerUrl !== null && body.bannerUrl !== "") {
+    if (!(await isProUser(userId))) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
+    bannerUrl = await assertOwnImageUrl(body.bannerUrl, userId);
   }
 
   let questions: Question[];
@@ -1047,9 +1031,9 @@ async function createExam(ctx: Ctx, userId: string) {
   }
 
   const rows = await q(
-    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, questions)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) RETURNING *`,
-    [userId, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions)],
+    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, banner_url, questions)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING *`,
+    [userId, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
   );
   return json(ctx.res, 201, { exam: { ...toExam(rows[0]), participants: 0 } });
 }
@@ -1086,6 +1070,9 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
   const maxAttempts = Number(body.maxAttempts ?? current.maxAttempts);
   if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
     throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
+  }
+  if (allowRetake && maxAttempts === 1) {
+    throw new HttpError(400, "Jika boleh mengulang aktif, maksimal percobaan harus 0 (tanpa batas) atau minimal 2.");
   }
 
   // Banner hanya untuk PRO. Menghapus atau mempertahankan banner lama selalu boleh.
@@ -1472,10 +1459,10 @@ function submissionPayload(row: Record<string, any>, exam: Record<string, any>) 
 }
 
 async function latestSubmission(examId: string, deviceId: string) {
-  const rows = await q("SELECT * FROM submissions WHERE exam_id = $1 AND device_id = $2 ORDER BY attempt DESC LIMIT 1", [
-    examId,
-    deviceId,
-  ]);
+  const rows = await q(
+    "SELECT * FROM submissions WHERE exam_id = $1 AND device_id = $2 ORDER BY attempt DESC, started_at DESC LIMIT 1",
+    [examId, deviceId],
+  );
   return rows[0] as Record<string, any> | undefined;
 }
 
@@ -1528,12 +1515,16 @@ async function publicRoutes(ctx: Ctx) {
       }
       if (body.retake === true) {
         if (!canRetake(row, latest)) throw new HttpError(403, "Kamu tidak bisa mengulang ulangan ini lagi.");
-        await q(
+        const nextAttempt = Math.max(1, Number(latest.attempt) || 1) + 1;
+        const studentName = String(latest.student_name ?? "").trim() || "Peserta";
+        const inserted = await q(
           `INSERT INTO submissions (exam_id, student_name, device_id, ip_masked, attempt) VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (exam_id, device_id, attempt) DO NOTHING`,
-          [row.id, latest.student_name, deviceId, maskIp(getIp(req)), Number(latest.attempt) + 1],
+           ON CONFLICT (exam_id, device_id, attempt) DO NOTHING RETURNING *`,
+          [row.id, studentName, deviceId, maskIp(getIp(req)), nextAttempt],
         );
-        return reply((await latestSubmission(row.id, deviceId)) as Record<string, any>);
+        const next = inserted[0] ?? (await latestSubmission(row.id, deviceId));
+        if (!next) throw new HttpError(500, "Gagal menyiapkan percobaan ulang. Silakan coba lagi.");
+        return reply(next as Record<string, any>);
       }
       return reply(latest);
     }
@@ -1542,12 +1533,14 @@ async function publicRoutes(ctx: Ctx) {
     const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
     if (name.length < 2 || name.length > 60) throw new HttpError(400, "Nama harus 2–60 karakter.");
 
-    await q(
+    const inserted = await q(
       `INSERT INTO submissions (exam_id, student_name, device_id, ip_masked) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (exam_id, device_id, attempt) DO NOTHING`,
+       ON CONFLICT (exam_id, device_id, attempt) DO NOTHING RETURNING *`,
       [row.id, name, deviceId, maskIp(getIp(req))],
     );
-    return reply((await latestSubmission(row.id, deviceId)) as Record<string, any>);
+    const created = inserted[0] ?? (await latestSubmission(row.id, deviceId));
+    if (!created) throw new HttpError(500, "Gagal memulai sesi ulangan. Silakan coba lagi.");
+    return reply(created as Record<string, any>);
   }
 
   if (action === "grade-ai" && method === "POST") return gradeAiSubmission(ctx, slug);
