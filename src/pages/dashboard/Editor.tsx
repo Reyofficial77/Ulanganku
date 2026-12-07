@@ -16,6 +16,7 @@ type SlugCheck = { state: "idle" | "checking" | "ok" | "bad"; reason?: string | 
 function stripMarkdown(source: string) {
   return source
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\\frac\{([^{}\n]{1,30})\}\{([^{}\n]{1,30})\}/g, "$1/$2")
     .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
     .replace(/^\s{0,3}(?:#{1,4}\s+|>\s?|[-*•]\s+|\d+[.)]\s+)/gm, "")
     .replace(/(\*\*|__|~~|`|\*|_)/g, "")

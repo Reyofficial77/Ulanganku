@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../components/Icon";
 import JavaneseKeyboard, { hasJavanesePrompt } from "../components/JavaneseKeyboard";
-import MarkdownContent from "../components/MarkdownContent";
+import MarkdownContent, { FractionText } from "../components/MarkdownContent";
 import { Modal, Spinner } from "../components/ui";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
 import { getFormatLabel } from "../lib/questions";
@@ -656,7 +656,7 @@ export function AnswerInput({
         {(question.options ?? []).map((option, index) => (
           <label className={`student-option ${selected.includes(index) ? "student-option-on" : ""}`} key={index}>
             <input type="checkbox" checked={selected.includes(index)} onChange={(event) => onChange(event.target.checked ? [...selected, index] : selected.filter((item) => item !== index))} />
-            <span className="option-letter">{String.fromCharCode(65 + index)}</span><span>{option}</span>
+            <span className="option-letter">{String.fromCharCode(65 + index)}</span><span><FractionText text={option} /></span>
           </label>
         ))}
       </div>
@@ -680,7 +680,7 @@ export function AnswerInput({
       <div className="matching-student-list">
         {items.map((item) => (
           <label className="matching-student-row" key={item}>
-            <span>{item}</span>
+            <span><FractionText text={item} /></span>
             <select className="select" aria-label={`${t("Pasangan untuk", "Match for")} ${item}`} value={selected[item] ?? ""} onChange={(event) => onChange(JSON.stringify({ ...selected, [item]: event.target.value }))}>
               <option value="">{t("Pilih pasangan…", "Select match…")}</option>
               {choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
@@ -699,7 +699,7 @@ export function AnswerInput({
         <p className="muted student-answer-hint">{t(`Pilih posisi setiap item, dari 1 sampai ${itemCount}.`, `Choose each item's position, from 1 to ${itemCount}.`)}</p>
         {items.map((item) => (
           <label className="ordering-student-row" key={item.index}>
-            <span>{item.text}</span>
+            <span><FractionText text={item.text} /></span>
             <select className="select" aria-label={`${t("Posisi untuk", "Position for")} ${item.text}`} value={selected[item.index] ?? -1} onChange={(event) => {
               const next = Array.from({ length: itemCount }, (_, i) => Number(selected[i] ?? -1));
               const nextRank = Number(event.target.value);
@@ -722,7 +722,7 @@ export function AnswerInput({
         <label className={`student-option ${value === oi ? "student-option-on" : ""}`} key={oi}>
           <input type="radio" name={`q-${question.id}`} checked={value === oi} onChange={() => onChange(oi)} />
           {question.format === "multiple_choice" && <span className="option-letter">{String.fromCharCode(65 + oi)}</span>}
-          <span>{question.format === "true_false" ? (option === "Benar" ? t("Benar", "True") : option === "Salah" ? t("Salah", "False") : option) : option}</span>
+          <span>{question.format === "true_false" ? (option === "Benar" ? t("Benar", "True") : option === "Salah" ? t("Salah", "False") : option) : <FractionText text={option} />}</span>
         </label>
       ))}
     </div>

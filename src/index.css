@@ -1344,3 +1344,27 @@ select.select {
 .question-text .md-content td,
 .question-text .md-content blockquote { font-weight: 400; }
 .question-text .md-content th { font-weight: 700; }
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin: 0 0.16em;
+  line-height: 1.05;
+  font-size: 0.84em;
+  font-variant-numeric: tabular-nums;
+}
+.math-frac-num {
+  display: block;
+  width: 100%;
+  padding: 0 0.22em 0.12em;
+  border-bottom: 1.5px solid currentColor;
+  text-align: center;
+}
+.math-frac-den {
+  display: block;
+  width: 100%;
+  padding: 0.14em 0.22em 0;
+  text-align: center;
+}

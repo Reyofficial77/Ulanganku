@@ -4,12 +4,61 @@ type TextAlign = "left" | "center" | "right";
 
 const INLINE_TOKEN_RE =
   /(\*\*[^*\n]+?\*\*|__[^_\n]+?__|~~[^~\n]+?~~|(?<!\*)\*[^*\n]+?\*(?!\*)|(?<!_)_[^_\n]+?_(?!_)|`[^`\n]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g;
+const FRACTION_RE =
+  /\\frac\{([^{}\n]{1,30})\}\{([^{}\n]{1,30})\}|(?:(?<![A-Za-z0-9_/:)\]}])(?<!\d[.,])([-−](?:0|[1-9]\d{0,3}))|(?<![A-Za-z0-9_/:])(?<!\d[.,])(0|[1-9]\d{0,3}))\/(0|[1-9]\d{0,3})(?![A-Za-z0-9_/:]|[.,]\d)/g;
 const HR_RE = /^\s*(?:-{3,}|_{3,}|\*{3,})\s*$/;
 const GFM_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
 const HEADING_RE = /^\s{0,3}(#{1,4})\s+(.+)$/;
 const QUOTE_RE = /^\s*>\s?/;
 const OL_RE = /^\s*\d+[.)]\s+/;
 const UL_RE = /^\s*[-*•]\s+/;
+
+export function renderFractions(text: string, keyPrefix = "frac"): ReactNode[] {
+  const output: ReactNode[] = [];
+  let lastIndex = 0;
+  let key = 0;
+  for (const match of text.matchAll(FRACTION_RE)) {
+    const token = match[0];
+    const index = match.index ?? 0;
+    const latexNum = match[1];
+    const latexDen = match[2];
+    const plainNum = match[3] ?? match[4];
+    const plainDen = match[5];
+
+    let num = "";
+    let den = "";
+    if (latexNum !== undefined && latexDen !== undefined) {
+      num = latexNum.trim();
+      den = latexDen.trim();
+    } else if (plainNum !== undefined && plainDen !== undefined) {
+      const absNum = Math.abs(Number(plainNum.replace("−", "-")));
+      const absDen = Number(plainDen);
+      // Abaikan tahun ajaran seperti 2025/2026
+      if (absNum >= 1900 && absNum <= 2100 && absDen === absNum + 1) continue;
+      num = plainNum;
+      den = plainDen;
+    } else {
+      continue;
+    }
+
+    if (index > lastIndex) output.push(text.slice(lastIndex, index));
+    output.push(
+      <span className="math-frac" key={`${keyPrefix}-${key++}`}>
+        <span className="math-frac-num">{num}</span>
+        <span className="sr-only">/</span>
+        <span className="math-frac-den">{den}</span>
+      </span>,
+    );
+    lastIndex = index + token.length;
+  }
+  if (lastIndex === 0) return [text];
+  if (lastIndex < text.length) output.push(text.slice(lastIndex));
+  return output;
+}
+
+export function FractionText({ text }: { text: string }) {
+  return <>{renderFractions(text)}</>;
+}
 
 export function renderInlineMarkdown(text: string, disableLinks = false): ReactNode[] {
   const output: ReactNode[] = [];
@@ -18,17 +67,17 @@ export function renderInlineMarkdown(text: string, disableLinks = false): ReactN
   for (const match of text.matchAll(INLINE_TOKEN_RE)) {
     const token = match[0];
     const index = match.index ?? 0;
-    if (index > lastIndex) output.push(text.slice(lastIndex, index));
+    if (index > lastIndex) output.push(...renderFractions(text.slice(lastIndex, index), `t-${key++}`));
     if (token.startsWith("**") && token.endsWith("**")) {
-      output.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+      output.push(<strong key={key++}>{renderFractions(token.slice(2, -2), `f-${key}`)}</strong>);
     } else if (token.startsWith("__") && token.endsWith("__")) {
-      output.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+      output.push(<strong key={key++}>{renderFractions(token.slice(2, -2), `f-${key}`)}</strong>);
     } else if (token.startsWith("~~") && token.endsWith("~~")) {
-      output.push(<s key={key++}>{token.slice(2, -2)}</s>);
+      output.push(<s key={key++}>{renderFractions(token.slice(2, -2), `f-${key}`)}</s>);
     } else if (token.startsWith("*") && token.endsWith("*")) {
-      output.push(<em key={key++}>{token.slice(1, -1)}</em>);
+      output.push(<em key={key++}>{renderFractions(token.slice(1, -1), `f-${key}`)}</em>);
     } else if (token.startsWith("_") && token.endsWith("_")) {
-      output.push(<em key={key++}>{token.slice(1, -1)}</em>);
+      output.push(<em key={key++}>{renderFractions(token.slice(1, -1), `f-${key}`)}</em>);
     } else if (token.startsWith("`")) {
       output.push(<code key={key++}>{token.slice(1, -1)}</code>);
     } else {
@@ -49,7 +98,7 @@ export function renderInlineMarkdown(text: string, disableLinks = false): ReactN
     }
     lastIndex = index + token.length;
   }
-  if (lastIndex < text.length) output.push(text.slice(lastIndex));
+  if (lastIndex < text.length) output.push(...renderFractions(text.slice(lastIndex), `t-${key++}`));
   return output;
 }
 

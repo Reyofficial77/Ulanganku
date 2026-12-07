@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
-import MarkdownContent from "../../components/MarkdownContent";
+import MarkdownContent, { FractionText } from "../../components/MarkdownContent";
 import { Modal, Spinner } from "../../components/ui";
 import { api, type SubmissionDetail } from "../../lib/api";
 import { formatNumber } from "../../lib/format";
@@ -188,7 +188,7 @@ export default function SubmissionModal({
                   return (
                     <div key={oi} className={`review-option ${correct ? "review-option-correct" : ""} ${chosen && !correct ? "review-option-wrong" : ""}`}>
                       {(question.format === "multiple_choice" || question.format === "multiple_select") && <span className="option-letter">{String.fromCharCode(65 + oi)}</span>}
-                      <span>{option}</span>
+                      <span><FractionText text={option} /></span>
                       {chosen && <b>{t("Jawaban murid", "Student answer")}</b>}
                       {correct && <b className="tag-key">{t("Kunci", "Key")}</b>}
                     </div>
@@ -199,24 +199,24 @@ export default function SubmissionModal({
 
             {(["short_answer", "fill_blank", "numeric"] as string[]).includes(question.format) && (
               <div className="review-text">
-                <div><small>{t("Jawaban murid", "Student answer")}</small><p>{typeof answer === "string" ? answer : "–"}</p></div>
-                <div><small>{t("Jawaban benar", "Accepted answers")}</small><p>{question.acceptedAnswers.filter((a) => a.trim()).join("  /  ")}</p></div>
+                <div><small>{t("Jawaban murid", "Student answer")}</small><p>{typeof answer === "string" ? <FractionText text={answer} /> : "–"}</p></div>
+                <div><small>{t("Jawaban benar", "Accepted answers")}</small><p>{question.acceptedAnswers.filter((a) => a.trim()).map((a, ai) => <Fragment key={ai}>{ai > 0 ? "  /  " : ""}<FractionText text={a} /></Fragment>)}</p></div>
               </div>
             )}
 
             {question.format === "matching" && (() => {
               let selected: Record<string, string> = {};
               if (typeof answer === "string") { try { selected = JSON.parse(answer); } catch { selected = {}; } }
-              return <div className="review-matching-list">{(question.matchPairs ?? []).map((pair, pairIndex) => <div key={pairIndex}><span>{pair.left}</span><span>{selected[pair.left] || t("Tidak dijawab", "Unanswered")}</span><b className={selected[pair.left] === pair.right ? "tag-key" : "review-wrong-label"}>{t("Kunci:", "Key:")} {pair.right}</b></div>)}</div>;
+              return <div className="review-matching-list">{(question.matchPairs ?? []).map((pair, pairIndex) => <div key={pairIndex}><span><FractionText text={pair.left} /></span><span>{selected[pair.left] ? <FractionText text={selected[pair.left]} /> : t("Tidak dijawab", "Unanswered")}</span><b className={selected[pair.left] === pair.right ? "tag-key" : "review-wrong-label"}>{t("Kunci:", "Key:")} <FractionText text={pair.right} /></b></div>)}</div>;
             })()}
 
             {question.format === "ordering" && (() => {
               const ranks = Array.isArray(answer) ? answer : [];
               const ordered = (question.orderItems ?? []).map((text, itemIndex) => ({ text, rank: ranks[itemIndex] ?? -1, correctRank: (question.correctOrder ?? []).indexOf(itemIndex) })).sort((a, b) => (a.rank < 0 ? 999 : a.rank) - (b.rank < 0 ? 999 : b.rank));
-              return <div className="review-matching-list">{ordered.map((item, itemIndex) => <div key={`${item.text}-${itemIndex}`}><span>{item.rank < 0 ? "—" : item.rank + 1}. {item.text}</span><b>{item.correctRank + 1}. {item.text} ({t("urutan benar", "correct order")})</b></div>)}</div>;
+              return <div className="review-matching-list">{ordered.map((item, itemIndex) => <div key={`${item.text}-${itemIndex}`}><span>{item.rank < 0 ? "—" : item.rank + 1}. <FractionText text={item.text} /></span><b>{item.correctRank + 1}. <FractionText text={item.text} /> ({t("urutan benar", "correct order")})</b></div>)}</div>;
             })()}
 
-            {question.explanation?.trim() && <div className="review-rubric"><small>{t("Penjelasan jawaban untuk guru", "Answer explanation for teacher")}</small><p>{question.explanation}</p></div>}
+            {question.explanation?.trim() && <div className="review-rubric"><small>{t("Penjelasan jawaban untuk guru", "Answer explanation for teacher")}</small><MarkdownContent content={question.explanation} /></div>}
 
             {(["short_answer", "fill_blank", "numeric", "essay"] as string[]).includes(question.format) && (
               <div>

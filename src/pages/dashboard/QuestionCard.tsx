@@ -170,7 +170,7 @@ export default function QuestionCard({ question, index, locked, active, canRemov
               className="question-input"
               rows={2}
               aria-label={`${t("Pertanyaan", "Question")} ${n}`}
-              placeholder={t("Tulis pertanyaan di sini (mendukung Markdown: **tebal**, *miring*, kode, daftar, tabel)...", "Write your question here (supports Markdown: **bold**, *italic*, code, lists, tables)...")}
+              placeholder={t("Tulis pertanyaan di sini (mendukung Markdown & pecahan seperti -7/9)...", "Write your question here (supports Markdown & fractions like -7/9)...")}
               readOnly={locked}
               maxLength={3000}
               value={question.text}
