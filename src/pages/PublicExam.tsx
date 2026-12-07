@@ -66,10 +66,14 @@ export default function PublicExam({ slug }: { slug: string }) {
     if (!logo) return;
     const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
     if (!link) return;
-    const previous = link.href;
+    const previousHref = link.href;
+    const previousType = link.getAttribute("type");
+    link.removeAttribute("type");
     link.href = logo;
     return () => {
-      link.href = previous;
+      link.href = previousHref;
+      if (previousType !== null) link.setAttribute("type", previousType);
+      else link.removeAttribute("type");
     };
   }, [logo]);
 
@@ -145,7 +149,7 @@ export default function PublicExam({ slug }: { slug: string }) {
             <div className="empty-icon empty-icon-danger"><Icon name="alert" size={22} /></div>
             <h1>{t("Gagal memuat ulangan", "Failed to load exam")}</h1>
             <p>{error}</p>
-            <button className="btn btn-primary" onClick={() => window.location.reload()}>{t("Muat ulang", "Reload")}</button>
+            <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>{t("Muat ulang", "Reload")}</button>
           </div>
         )}
 
@@ -263,7 +267,7 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
 
       {error && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
 
-      <button className="btn btn-primary btn-lg btn-block" disabled={busy || name.trim().length < 2} onClick={submit}>
+      <button type="button" className="btn btn-primary btn-lg btn-block" disabled={busy || name.trim().length < 2} onClick={submit}>
         {busy ? t("Memulai...", "Starting...") : t("Mulai mengerjakan", "Start exam")}
       </button>
     </div>
@@ -290,13 +294,19 @@ function Runner({
   const [remaining, setRemaining] = useState(() => secondsLeft());
   const [saveState, setSaveState] = useState<"saved" | "saving" | "offline">("saved");
   const [confirming, setConfirming] = useState(false);
+  const [leaveWarning, setLeaveWarning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const answersRef = useRef(answers);
   answersRef.current = answers;
   const dirty = useRef(false);
   const finished = useRef(false);
+  const allowLeaveRef = useRef(false);
+  const saveStoppedRef = useRef(false);
+  const confirmingRef = useRef(confirming);
+  confirmingRef.current = confirming;
   const submittingRef = useRef(false);
+  const finishRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const questions = useMemo(
     () => (exam.shuffle ? seededShuffle(exam.questions, submission.id) : exam.questions),
@@ -309,16 +319,36 @@ function Runner({
   }
 
   const persist = useCallback(async () => {
-    if (finished.current) return;
+    if (finished.current || saveStoppedRef.current) return;
     setSaveState("saving");
     dirty.current = false;
     try {
       await api(`/public/${encodeURIComponent(slug)}/save`, { body: { deviceId, answers: answersRef.current } });
       setSaveState(dirty.current ? "saving" : "saved");
     } catch (err) {
+      if ((err as ApiError).status === 409) {
+        saveStoppedRef.current = true;
+        void finishRef.current();
+        return;
+      }
       dirty.current = true;
-      if ((err as ApiError).status === 409) finished.current = true;
       setSaveState("offline");
+    }
+  }, [slug, deviceId]);
+
+  const flushSave = useCallback(() => {
+    if (finished.current || saveStoppedRef.current || !dirty.current) return;
+    dirty.current = false;
+    try {
+      void fetch(`/api/public/${encodeURIComponent(slug)}/save`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, answers: answersRef.current }),
+        credentials: "same-origin",
+        keepalive: true,
+      });
+    } catch {
+      dirty.current = true;
     }
   }, [slug, deviceId]);
 
@@ -332,13 +362,17 @@ function Runner({
         body: { deviceId, answers: answersRef.current },
       });
       finished.current = true;
+      if (window.history.state?.ulangankuExamGuard === submission.id) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search + window.location.hash);
+      }
       onDone(result.submission);
     } catch (err) {
       setSubmitError((err as Error).message);
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [slug, deviceId, onDone]);
+  }, [slug, deviceId, submission.id, onDone]);
+  finishRef.current = finish;
 
   // Timer.
   useEffect(() => {
@@ -359,6 +393,19 @@ function Runner({
     return () => window.clearInterval(beat);
   }, [persist]);
 
+  useEffect(() => {
+    const onPageHide = () => flushSave();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushSave();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [flushSave]);
+
   // Waktu habis: kumpulkan otomatis, ulangi (jeda 4 detik) bila gagal.
   const timeUp = remaining <= 0;
   useEffect(() => {
@@ -369,11 +416,42 @@ function Runner({
 
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
-      if (!finished.current) event.preventDefault();
+      if (!finished.current && !allowLeaveRef.current) {
+        flushSave();
+        event.preventDefault();
+        event.returnValue = "";
+      }
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, []);
+  }, [flushSave]);
+
+  useEffect(() => {
+    const currentUrl = () => window.location.pathname + window.location.search + window.location.hash;
+    const buildGuardState = () => ({
+      ...(window.history.state && typeof window.history.state === "object" ? window.history.state : {}),
+      ulangankuExamGuard: submission.id,
+    });
+    if (window.history.state?.ulangankuExamGuard !== submission.id) {
+      window.history.pushState(buildGuardState(), "", currentUrl());
+    }
+    const onPopState = () => {
+      if (finished.current || allowLeaveRef.current) return;
+      window.history.pushState(buildGuardState(), "", currentUrl());
+      if (confirmingRef.current) setConfirming(false);
+      else setLeaveWarning(true);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [submission.id]);
+
+  function leaveExam() {
+    flushSave();
+    allowLeaveRef.current = true;
+    setLeaveWarning(false);
+    if (window.history.length > 2) window.history.go(-2);
+    else window.history.back();
+  }
 
   function choose(questionId: string, value: AnswerValue | undefined) {
     dirty.current = true;
@@ -428,9 +506,9 @@ function Runner({
                 {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
               </span>
             </div>
-            {question.story && <div className="story-box"><MarkdownContent content={question.story} /></div>}
+            {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
             {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
-            <p className="question-text">{question.text}</p>
+            <div className="question-text"><MarkdownContent content={question.text} disableLinks /></div>
             <AnswerInput
               question={question}
               disabled={timeUp || submitting}
@@ -445,7 +523,7 @@ function Runner({
         <span className="muted">
           {saveState === "saving" ? t("Menyimpan...", "Saving...") : saveState === "offline" ? t("Gagal menyimpan", "Save failed") : t("Jawaban tersimpan", "Answers saved")}
         </span>
-        <button className="btn btn-primary btn-lg" onClick={() => setConfirming(true)} disabled={timeUp || submitting}>
+        <button type="button" className="btn btn-primary btn-lg" onClick={() => setConfirming(true)} disabled={timeUp || submitting}>
           {t("Kumpulkan jawaban", "Submit answers")}
         </button>
       </div>
@@ -462,8 +540,8 @@ function Runner({
           onClose={() => !submitting && setConfirming(false)}
           footer={
             <>
-              <button className="btn btn-outline" onClick={() => setConfirming(false)} disabled={submitting}>{t("Kembali", "Back")}</button>
-              <button className="btn btn-primary" onClick={finish} disabled={submitting}>{submitting ? t("Mengumpulkan...", "Submitting...") : t("Ya, kumpulkan", "Yes, submit")}</button>
+              <button type="button" className="btn btn-outline" onClick={() => setConfirming(false)} disabled={submitting}>{t("Kembali", "Back")}</button>
+              <button type="button" className="btn btn-primary" onClick={finish} disabled={submitting}>{submitting ? t("Mengumpulkan...", "Submitting...") : t("Ya, kumpulkan", "Yes, submit")}</button>
             </>
           }
         >
@@ -471,6 +549,25 @@ function Runner({
             {unanswered > 0 ? <><b>{unanswered} {t("soal", "question(s)")}</b> {t("belum kamu jawab.", "remain unanswered.")}</> : t("Semua soal sudah dijawab.", "All questions answered.")} {t("Sisa waktu", "Time remaining")} {formatClock(remaining)}.
           </p>
           {submitError && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{submitError}</span></div>}
+        </Modal>
+      )}
+
+      {leaveWarning && !confirming && (
+        <Modal
+          icon="alert"
+          title={t("Keluar dari ulangan?", "Leave exam?")}
+          description={t("Kamu masih sedang mengerjakan soal. Jawaban yang sudah diisi tersimpan otomatis.", "You are still working on the exam. Your entered answers are auto-saved.")}
+          onClose={() => setLeaveWarning(false)}
+          footer={
+            <>
+              <button type="button" className="btn btn-outline" onClick={leaveExam}>{t("Tetap keluar", "Leave anyway")}</button>
+              <button type="button" className="btn btn-primary" onClick={() => setLeaveWarning(false)}>{t("Lanjut mengerjakan", "Continue exam")}</button>
+            </>
+          }
+        >
+          <p className="modal-text">
+            {t("Tekan ‘Lanjut mengerjakan’ agar tetap berada di halaman soal dan tidak berpindah ke tautan lain.", "Press ‘Continue exam’ to stay on the questions and avoid navigating away.")}
+          </p>
         </Modal>
       )}
     </>
@@ -556,7 +653,7 @@ export function AnswerInput({
     return (
       <div className="student-options">
         <p className="muted student-answer-hint">{t("Pilih semua jawaban yang benar.", "Select all correct answers.")}</p>
-        {question.options.map((option, index) => (
+        {(question.options ?? []).map((option, index) => (
           <label className={`student-option ${selected.includes(index) ? "student-option-on" : ""}`} key={index}>
             <input type="checkbox" checked={selected.includes(index)} onChange={(event) => onChange(event.target.checked ? [...selected, index] : selected.filter((item) => item !== index))} />
             <span className="option-letter">{String.fromCharCode(65 + index)}</span><span>{option}</span>
@@ -567,7 +664,16 @@ export function AnswerInput({
   }
   if (question.format === "matching") {
     let selected: Record<string, string> = {};
-    if (typeof value === "string") { try { selected = JSON.parse(value); } catch { selected = {}; } }
+    if (typeof value === "string") {
+      try {
+        const parsed = JSON.parse(value);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          selected = parsed as Record<string, string>;
+        }
+      } catch {
+        selected = {};
+      }
+    }
     const items = question.matchItems ?? [];
     const choices = question.matchOptions ?? [];
     return (
@@ -612,7 +718,7 @@ export function AnswerInput({
   }
   return (
     <div className={`student-options ${question.format === "true_false" ? "student-options-row" : ""}`}>
-      {question.options.map((option, oi) => (
+      {(question.options ?? []).map((option, oi) => (
         <label className={`student-option ${value === oi ? "student-option-on" : ""}`} key={oi}>
           <input type="radio" name={`q-${question.id}`} checked={value === oi} onChange={() => onChange(oi)} />
           {question.format === "multiple_choice" && <span className="option-letter">{String.fromCharCode(65 + oi)}</span>}
@@ -704,6 +810,7 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
       {submission.canRetake ? (
         <>
           <button
+            type="button"
             className="btn btn-primary btn-lg"
             disabled={busy || grading}
             onClick={async () => {

@@ -31,6 +31,7 @@ const letter = (i: number) => String.fromCharCode(65 + i);
 export default function QuestionCard({ question, index, locked, active, canRemove, onChange, onRemove, onFocus }: Props) {
   const { t } = usePreferences();
   const [storyPreview, setStoryPreview] = useState(false);
+  const [textPreview, setTextPreview] = useState(false);
   const set = (changes: Partial<Question>) => onChange({ ...question, ...changes });
   const n = index + 1;
 
@@ -143,19 +144,40 @@ export default function QuestionCard({ question, index, locked, active, canRemov
 
         {hasImage(question.kind) && <ImageField question={question} locked={locked} onChange={(image) => set({ image })} />}
 
-        <label className="field">
-          <span>{t("Pertanyaan", "Question")}</span>
-          <textarea
-            className="question-input"
-            rows={2}
-            aria-label={`${t("Pertanyaan", "Question")} ${n}`}
-            placeholder={t("Tulis pertanyaan di sini...", "Write your question here...")}
-            readOnly={locked}
-            maxLength={3000}
-            value={question.text}
-            onChange={(event) => set({ text: event.target.value })}
-          />
-        </label>
+        <div className="field">
+          <div className="story-field-head">
+            <span>
+              {t("Pertanyaan", "Question")}{" "}
+              <small>({t("mendukung Markdown & tabel", "supports Markdown & tables")})</small>
+            </span>
+            <div className="story-field-actions">
+              {question.text.trim().length > 0 && (
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setTextPreview((prev) => !prev)}>
+                  <Icon name={textPreview ? "edit" : "eye"} size={14} />{" "}
+                  {textPreview ? t("Edit", "Edit") : t("Pratinjau", "Preview")}
+                </button>
+              )}
+            </div>
+          </div>
+          {textPreview ? (
+            <div className="question-preview-box">
+              <div className="question-text">
+                <MarkdownContent content={question.text} />
+              </div>
+            </div>
+          ) : (
+            <textarea
+              className="question-input"
+              rows={2}
+              aria-label={`${t("Pertanyaan", "Question")} ${n}`}
+              placeholder={t("Tulis pertanyaan di sini (mendukung Markdown: **tebal**, *miring*, kode, daftar, tabel)...", "Write your question here (supports Markdown: **bold**, *italic*, code, lists, tables)...")}
+              readOnly={locked}
+              maxLength={3000}
+              value={question.text}
+              onChange={(event) => set({ text: event.target.value })}
+            />
+          )}
+        </div>
 
         <AnswerEditor question={question} locked={locked} onChange={onChange} />
         <label className="field question-explanation-field">

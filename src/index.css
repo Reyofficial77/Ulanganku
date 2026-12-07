@@ -574,7 +574,7 @@ a.table-row:hover, .row-with-actions:hover { background: var(--bg); }
 .insight-card p { margin: 4px 0 10px; font-size: 13px; line-height: 1.6; color: var(--muted); }
 
 /* ---------- Halaman murid ---------- */
-.student-page { min-height: 100vh; background: var(--bg); }
+.student-page { min-height: 100vh; background: var(--bg); overscroll-behavior-x: contain; }
 .student-header { border-bottom: 1px solid var(--line); background: var(--surface); }
 .student-container { width: min(720px, 100%); margin: 0 auto; padding: 0 20px; }
 .student-header-inner { display: flex; align-items: center; height: 58px; }
@@ -597,9 +597,9 @@ a.table-row:hover, .row-with-actions:hover { background: var(--bg); }
 .student-question { min-width: 0; margin: 0; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .question-text { flex: 1; min-width: 0; font-size: 15.5px; font-weight: 700; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .student-options { display: flex; flex-direction: column; gap: 8px; }
-.student-option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 14.5px; line-height: 1.45; cursor: pointer; overflow-wrap: anywhere; }
+.student-option { position: relative; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 14.5px; line-height: 1.45; cursor: pointer; overflow-wrap: anywhere; touch-action: pan-y; }
 .student-option:hover { border-color: var(--line-strong); background: var(--bg); }
-.student-option input { position: absolute; opacity: 0; pointer-events: none; }
+.student-option input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
 .student-option:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
 .student-option-on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .student-option-on .option-letter { color: var(--brand); }
@@ -942,7 +942,7 @@ select.select {
 .pro-method-on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
 
 /* ---------- Tampilan PRO ---------- */
-.brand-logo { flex: none; border-radius: 8px; object-fit: cover; background: #fff; }
+.brand-logo { display: block; flex: none; width: auto; object-fit: contain; background: transparent; }
 .exam-banner { display: block; width: 100%; aspect-ratio: 16 / 5; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); object-fit: cover; }
 .banner-field { margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--line); }
 .banner-field > span:first-child { display: flex; align-items: center; gap: 8px; }
@@ -950,8 +950,17 @@ select.select {
 .pro-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .pro-inline { display: inline; margin: 0; padding: 0; }
 .logo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
-.logo-preview { width: 56px; height: 56px; flex: none; border: 1px solid var(--line); border-radius: 10px; background: #fff; object-fit: cover; }
-.logo-empty { display: grid; place-items: center; background: var(--bg); color: var(--faint); }
+.logo-preview {
+  width: 56px; height: 56px; flex: none; padding: 4px; border: 1px solid var(--line); border-radius: 10px;
+  object-fit: contain;
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--line-strong) 45%, transparent) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--line-strong) 45%, transparent) 75%),
+    linear-gradient(45deg, color-mix(in srgb, var(--line-strong) 45%, transparent) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--line-strong) 45%, transparent) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+.logo-empty { display: grid; place-items: center; padding: 0; background: var(--bg); color: var(--faint); }
 .color-row { display: flex; align-items: center; gap: 10px; }
 .color-input { width: 46px; height: 42px; flex: none; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
 .color-input:disabled { cursor: not-allowed; opacity: .6; }
@@ -1318,8 +1327,20 @@ select.select {
 .md-content .md-code-language { display: block; margin-bottom: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .md-content hr { border: 0; border-top: 1px solid var(--line-strong); margin: 12px 0; }
 .md-content a { color: var(--brand); text-decoration: underline; }
-.md-table-wrap { width: 100%; overflow-x: auto; margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
+.md-table-wrap { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
 .md-table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
 .md-table thead th { background: var(--bg); color: var(--ink); font-weight: 700; text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
 .md-table tbody td { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--ink); vertical-align: top; }
 .md-table tbody tr:hover td { background: color-mix(in srgb, var(--brand) 6%, var(--surface)); }
+.question-preview-box { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.question-preview-box .question-text { margin-bottom: 0; }
+.question-text .md-content { font-size: 15.5px; line-height: 1.6; font-weight: 600; }
+.question-text .md-content strong { font-weight: 800; }
+.question-text .md-content code,
+.question-text .md-content .md-code-block,
+.question-text .md-content blockquote { background: var(--bg); }
+.question-text .md-content pre,
+.question-text .md-content code,
+.question-text .md-content td,
+.question-text .md-content blockquote { font-weight: 400; }
+.question-text .md-content th { font-weight: 700; }

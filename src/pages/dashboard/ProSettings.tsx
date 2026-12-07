@@ -40,7 +40,7 @@ export default function ProSettings() {
     if (!file) return;
     setUploading(true);
     try {
-      setLogoUrl(await uploadImage(file));
+      setLogoUrl(await uploadImage(file, { preserveTransparency: true, maxDim: 512 }));
     } catch (err) {
       notify((err as Error).message);
     } finally {
@@ -76,7 +76,7 @@ export default function ProSettings() {
     "--brand": safeAccent,
     "--brand-fill": safeAccent,
     "--brand-hover": `color-mix(in srgb, ${safeAccent} 85%, black)`,
-    "--brand-soft": `color-mix(in srgb, ${safeAccent} 12%, white)`,
+    "--brand-soft": `color-mix(in srgb, ${safeAccent} 16%, var(--surface))`,
   } as CSSProperties;
 
   return (
@@ -125,9 +125,9 @@ export default function ProSettings() {
                     </button>
                     {logoUrl && <button type="button" className="btn btn-outline btn-sm" disabled={!active} onClick={() => setLogoUrl(null)}>{t("Hapus", "Remove")}</button>}
                   </div>
-                  <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => pickLogo(e.target.files?.[0])} />
+                  <input ref={fileRef} type="file" accept="image/png,image/webp,image/jpeg,image/svg+xml" hidden onChange={(e) => pickLogo(e.target.files?.[0])} />
                 </div>
-                <small>{t("Dipakai juga sebagai ikon tab browser. Gunakan gambar persegi agar rapi.", "Also used as the browser tab icon. Use a square image for best results.")}</small>
+                <small>{t("Mendukung PNG, WebP, atau SVG transparan tanpa latar belakang. Dipakai juga sebagai ikon tab browser.", "Supports transparent PNG, WebP, or SVG images without a background. Also used as the browser tab icon.")}</small>
               </div>
 
               <div className="field">

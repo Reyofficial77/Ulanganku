@@ -269,7 +269,7 @@ export function Brand({ size = 29, name = "Ulanganku", logo = null }: { size?: n
   return (
     <span className="brand-lockup">
       {logo ? (
-        <img className="brand-logo" src={logo} alt="" width={size} height={size} />
+        <img className="brand-logo" src={logo} alt="" height={size} style={{ height: size, maxWidth: Math.round(size * 3) }} />
       ) : (
         <span className="brand-mark" style={{ width: size, height: size }} aria-hidden="true">
           <span />

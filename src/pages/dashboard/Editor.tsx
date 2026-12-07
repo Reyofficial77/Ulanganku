@@ -13,6 +13,16 @@ import { Topbar, useShell } from "./shell";
 type SaveState = "saved" | "dirty" | "saving" | "error";
 type SlugCheck = { state: "idle" | "checking" | "ok" | "bad"; reason?: string | null };
 
+function stripMarkdown(source: string) {
+  return source
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,4}\s+|>\s?|[-*•]\s+|\d+[.)]\s+)/gm, "")
+    .replace(/(\*\*|__|~~|`|\*|_)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export default function Editor({ id }: { id: string }) {
   const { t } = usePreferences();
   const { notify } = useShell();
@@ -379,7 +389,7 @@ export default function Editor({ id }: { id: string }) {
                     }}
                   >
                     <span>{index + 1}</span>
-                    <p>{question.text.trim() || t("Soal belum ditulis", "Empty question")}<small>{kindLabel(question.kind)}</small></p>
+                    <p>{stripMarkdown(question.text) || t("Soal belum ditulis", "Empty question")}<small>{kindLabel(question.kind)}</small></p>
                     {incomplete && <i className="dot-warn" title={t("Belum lengkap", "Incomplete")} />}
                   </button>
                 );

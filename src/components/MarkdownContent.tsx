@@ -11,7 +11,7 @@ const QUOTE_RE = /^\s*>\s?/;
 const OL_RE = /^\s*\d+[.)]\s+/;
 const UL_RE = /^\s*[-*•]\s+/;
 
-export function renderInlineMarkdown(text: string): ReactNode[] {
+export function renderInlineMarkdown(text: string, disableLinks = false): ReactNode[] {
   const output: ReactNode[] = [];
   let lastIndex = 0;
   let key = 0;
@@ -34,11 +34,15 @@ export function renderInlineMarkdown(text: string): ReactNode[] {
     } else {
       const link = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
       if (link) {
-        output.push(
-          <a key={key++} href={link[2]} target="_blank" rel="noopener noreferrer">
-            {link[1]}
-          </a>,
-        );
+        if (disableLinks) {
+          output.push(<span key={key++}>{link[1]}</span>);
+        } else {
+          output.push(
+            <a key={key++} href={link[2]} target="_blank" rel="noopener noreferrer">
+              {link[1]}
+            </a>,
+          );
+        }
       } else {
         output.push(token);
       }
@@ -87,7 +91,7 @@ function isBlockStart(lines: string[], index: number): boolean {
   return false;
 }
 
-function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
+function renderTextBlocks(source: string, keyPrefix: string, disableLinks = false): ReactNode[] {
   const lines = source.split("\n");
   const nodes: ReactNode[] = [];
   let i = 0;
@@ -138,7 +142,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
               <tr>
                 {headers.map((cell, ci) => (
                   <th key={ci} style={alignments[ci] ? { textAlign: alignments[ci] } : undefined}>
-                    {renderInlineMarkdown(cell)}
+                    {renderInlineMarkdown(cell, disableLinks)}
                   </th>
                 ))}
               </tr>
@@ -148,7 +152,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
                 <tr key={ri}>
                   {row.map((cell, ci) => (
                     <td key={ci} style={alignments[ci] ? { textAlign: alignments[ci] } : undefined}>
-                      {renderInlineMarkdown(cell)}
+                      {renderInlineMarkdown(cell, disableLinks)}
                     </td>
                   ))}
                 </tr>
@@ -162,7 +166,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
 
     const heading = line.match(HEADING_RE);
     if (heading) {
-      const content = renderInlineMarkdown(heading[2]);
+      const content = renderInlineMarkdown(heading[2], disableLinks);
       const level = heading[1].length;
       if (level === 1) nodes.push(<h3 key={`${keyPrefix}-${k++}`}>{content}</h3>);
       else if (level === 2) nodes.push(<h4 key={`${keyPrefix}-${k++}`}>{content}</h4>);
@@ -182,7 +186,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
           {quoteLines.map((qLine, qi) => (
             <Fragment key={qi}>
               {qi > 0 && <br />}
-              {renderInlineMarkdown(qLine)}
+              {renderInlineMarkdown(qLine, disableLinks)}
             </Fragment>
           ))}
         </blockquote>,
@@ -199,7 +203,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
       nodes.push(
         <ol key={`${keyPrefix}-${k++}`}>
           {items.map((item, idx) => (
-            <li key={idx}>{renderInlineMarkdown(item)}</li>
+            <li key={idx}>{renderInlineMarkdown(item, disableLinks)}</li>
           ))}
         </ol>,
       );
@@ -215,7 +219,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
       nodes.push(
         <ul key={`${keyPrefix}-${k++}`}>
           {items.map((item, idx) => (
-            <li key={idx}>{renderInlineMarkdown(item)}</li>
+            <li key={idx}>{renderInlineMarkdown(item, disableLinks)}</li>
           ))}
         </ul>,
       );
@@ -233,7 +237,7 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
         {paraLines.map((pLine, pi) => (
           <Fragment key={pi}>
             {pi > 0 && <br />}
-            {renderInlineMarkdown(pLine)}
+            {renderInlineMarkdown(pLine, disableLinks)}
           </Fragment>
         ))}
       </p>,
@@ -243,7 +247,15 @@ function renderTextBlocks(source: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-export default function MarkdownContent({ content, className }: { content: string; className?: string }) {
+export default function MarkdownContent({
+  content,
+  className,
+  disableLinks = false,
+}: {
+  content: string;
+  className?: string;
+  disableLinks?: boolean;
+}) {
   const normalized = content.replace(/\r\n?/g, "\n");
   const chunks = normalized.split(/(```[\s\S]*?```)/g);
 
@@ -262,7 +274,7 @@ export default function MarkdownContent({ content, className }: { content: strin
             </pre>
           );
         }
-        return renderTextBlocks(chunk, `blk-${idx}`);
+        return renderTextBlocks(chunk, `blk-${idx}`, disableLinks);
       })}
     </div>
   );

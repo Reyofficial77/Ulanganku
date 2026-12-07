@@ -30,9 +30,17 @@ function RouteFallback() {
   );
 }
 
+function safeDecode(segment: string) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 function Routes() {
   const { pathname } = useLocation();
-  const segments = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const segments = pathname.split("/").filter(Boolean).map(safeDecode);
   const [first] = segments;
 
   let page: ReactNode;

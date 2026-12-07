@@ -118,11 +118,55 @@ export function isComplete(question: Question) {
 
 const MAX_BYTES = 1_200_000;
 
-/** Perkecil gambar di browser (maks 1280px) dan ubah ke JPEG agar ringan. */
-export async function compressImage(file: File): Promise<string> {
-  if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) throw new Error(tr("Format gambar harus JPG, PNG, WebP, atau GIF.", "Image format must be JPG, PNG, WebP, or GIF."));
+export type ImageUploadOptions = {
+  preserveTransparency?: boolean;
+  maxDim?: number;
+};
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(tr("Gambar tidak bisa dibaca.", "Image could not be read.")));
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function parseSvgDimensions(file: File, fallback: number): Promise<{ width: number; height: number }> {
+  try {
+    const text = await file.text();
+    const viewBox = /viewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(text);
+    if (viewBox) {
+      const width = Number.parseFloat(viewBox[1]);
+      const height = Number.parseFloat(viewBox[2]);
+      if (width > 0 && height > 0) return { width, height };
+    }
+    const wMatch = /\bwidth\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(text);
+    const hMatch = /\bheight\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(text);
+    const width = wMatch ? Number.parseFloat(wMatch[1]) : 0;
+    const height = hMatch ? Number.parseFloat(hMatch[1]) : 0;
+    if (width > 0 && height > 0) return { width, height };
+  } catch {
+    // Abaikan error baca teks SVG; gunakan ukuran fallback.
+  }
+  return { width: fallback, height: fallback };
+}
+
+/** Perkecil gambar di browser (JPEG secara default, atau PNG/WebP transparan jika `preserveTransparency` aktif). */
+export async function compressImage(file: File, options: ImageUploadOptions = {}): Promise<string> {
+  const preserveTransparency = Boolean(options.preserveTransparency);
+  const maxDim = options.maxDim ?? (preserveTransparency ? 512 : 1280);
+
+  if (preserveTransparency) {
+    if (!/^image\/(jpeg|png|webp|gif|svg\+xml)$/i.test(file.type)) {
+      throw new Error(tr("Format logo harus PNG, WebP, JPG, atau SVG.", "Logo format must be PNG, WebP, JPG, or SVG."));
+    }
+  } else if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
+    throw new Error(tr("Format gambar harus JPG, PNG, WebP, atau GIF.", "Image format must be JPG, PNG, WebP, or GIF."));
+  }
   if (file.size > 15 * 1024 * 1024) throw new Error(tr("Ukuran file terlalu besar (maksimal 15 MB).", "File size is too large (maximum 15 MB)."));
 
+  const keepAlpha = preserveTransparency && /^image\/(png|webp|gif|svg\+xml)$/i.test(file.type);
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -131,18 +175,42 @@ export async function compressImage(file: File): Promise<string> {
       el.onerror = () => reject(new Error(tr("Gambar tidak bisa dibaca.", "Image could not be read.")));
       el.src = url;
     });
-    let scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+
+    let srcW = img.naturalWidth;
+    let srcH = img.naturalHeight;
+    if ((srcW === 0 || srcH === 0) && file.type === "image/svg+xml") {
+      const dims = await parseSvgDimensions(file, maxDim);
+      srcW = dims.width;
+      srcH = dims.height;
+    }
+
+    if (keepAlpha && (file.type === "image/png" || file.type === "image/webp") && srcW <= maxDim && srcH <= maxDim && file.size <= MAX_BYTES) {
+      const rawDataUrl = await readFileAsDataUrl(file);
+      if (/^data:image\/(?:png|webp);base64,/i.test(rawDataUrl)) return rawDataUrl;
+    }
+
+    let scale = Math.min(1, maxDim / Math.max(srcW || 1, srcH || 1));
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.width = Math.max(1, Math.round((srcW || maxDim) * scale));
+      canvas.height = Math.max(1, Math.round((srcH || maxDim) * scale));
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error(tr("Browser tidak mendukung pemrosesan gambar.", "Browser does not support image processing."));
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL("image/jpeg", attempt < 2 ? 0.82 : 0.65);
-      if ((dataUrl.length * 3) / 4 <= MAX_BYTES) return dataUrl;
+
+      if (keepAlpha) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngUrl = canvas.toDataURL("image/png");
+        if ((pngUrl.length * 3) / 4 <= MAX_BYTES) return pngUrl;
+        const webpUrl = canvas.toDataURL("image/webp", attempt < 2 ? 0.9 : 0.78);
+        if (webpUrl.startsWith("data:image/webp;base64,") && (webpUrl.length * 3) / 4 <= MAX_BYTES) return webpUrl;
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", attempt < 2 ? 0.82 : 0.65);
+        if ((dataUrl.length * 3) / 4 <= MAX_BYTES) return dataUrl;
+      }
       scale *= 0.75;
     }
     throw new Error(tr("Gambar terlalu besar. Gunakan gambar yang lebih kecil.", "Image is too large. Use a smaller image."));
@@ -151,10 +219,11 @@ export async function compressImage(file: File): Promise<string> {
   }
 }
 
-export async function uploadImage(file: File): Promise<string> {
-  const dataUrl = await compressImage(file);
-  // Gambar selalu dikonversi ke JPEG; nama asli dari perangkat tidak dikirim ke server.
-  const filename = uploadName("image/jpeg", file.name);
+export async function uploadImage(file: File, options?: ImageUploadOptions): Promise<string> {
+  const dataUrl = await compressImage(file, options);
+  const mime = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(dataUrl)?.[1]?.toLowerCase() ?? "image/jpeg";
+  // Nama asli dari perangkat tidak dikirim ke server.
+  const filename = uploadName(mime, file.name);
   const { url } = await api<{ url: string }>("/images", { body: { dataUrl, filename } });
   return url;
 }

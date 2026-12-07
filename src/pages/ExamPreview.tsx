@@ -325,9 +325,11 @@ export default function ExamPreview({ id }: { id: string }) {
                       {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
                     </span>
                   </div>
-                  {question.story && <div className="story-box"><MarkdownContent content={question.story} /></div>}
+                  {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
                   {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
-                  <p className="question-text">{question.text || t("Teks soal belum ditulis", "Question text not written yet")}</p>
+                  <div className="question-text">
+                    <MarkdownContent content={question.text || t("Teks soal belum ditulis", "Question text not written yet")} disableLinks />
+                  </div>
                   <AnswerInput
                     question={question}
                     disabled={false}

@@ -178,7 +178,7 @@ export default function SubmissionModal({
             </div>
             {question.story && <div className="story-box"><MarkdownContent content={question.story} /></div>}
             {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
-            <p className="question-text">{question.text}</p>
+            <div className="question-text"><MarkdownContent content={question.text} /></div>
 
             {(question.format === "multiple_choice" || question.format === "multiple_select" || question.format === "true_false") && (
               <div className="review-options">

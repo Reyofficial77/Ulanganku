@@ -553,7 +553,7 @@ const REMOTE_TOOLS = [
       properties: {
         schoolName: { type: "string", maxLength: 60, description: "Nama sekolah yang tampil di header halaman ulangan" },
         accent: { type: ["string", "null"], description: "Warna aksen hex (#RRGGBB, kontras minimal 3:1 terhadap putih) atau null untuk reset" },
-        logoUrl: { type: ["string", "null"], description: "URL logo (/api/img/<uuid>) atau null untuk menghapus" },
+        logoUrl: { type: ["string", "null"], description: "URL logo (/api/img/<uuid>, mendukung PNG/WebP transparan tanpa latar belakang) atau null untuk menghapus" },
       },
     },
   },

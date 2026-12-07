@@ -1089,7 +1089,7 @@ server.tool(
   {
     schoolName: z.string().max(60).optional().describe("Nama sekolah yang tampil di header halaman ulangan"),
     accent: z.string().nullable().optional().describe("Warna aksen hex (#RRGGBB, kontras minimal 3:1 terhadap putih) atau null untuk reset"),
-    logoUrl: z.string().nullable().optional().describe("URL logo (/api/img/<uuid>) atau null untuk menghapus"),
+    logoUrl: z.string().nullable().optional().describe("URL logo (/api/img/<uuid>, mendukung PNG/WebP transparan tanpa latar belakang) atau null untuk menghapus"),
   },
   async ({ schoolName, accent, logoUrl }) => {
     try {
