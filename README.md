@@ -1,71 +1,109 @@
 # Ulanganku
 
-Platform ulangan online: guru login dengan Google, membuat soal, publish, lalu membagikan tautan `https://domain-kamu/{namaUlangan}` ke murid.
+Platform ulangan online untuk guru dan sekolah: guru login dengan Google, menyusun atau membuat soal (termasuk dengan bantuan AI & MCP), menerbitkan tautan `https://domain-kamu/{namaUlangan}`, lalu murid langsung mengerjakan tanpa perlu akun atau login.
 
-## Struktur
+Untuk panduan instalasi lokal, konfigurasi environment variables, OAuth, database, dan deployment ke Vercel, lihat [SETUP.md](./SETUP.md). Untuk integrasi AI Agent melalui Model Context Protocol, lihat [mcp/README.md](./mcp/README.md).
 
-- `src/` — frontend React + Vite (landing `/`, `/login`, `/dashboard/*`, halaman murid `/{namaUlangan}`)
-- `api/index.ts` — backend (Vercel Serverless Function) + `api/_lib/*`
-- `schema.sql` — skema database (dibuat otomatis saat request pertama)
-- `vercel.json` — fallback SPA ke `index.html`
+---
 
-## Route
+## Inspirasi dari Google Form
 
-| URL | Isi |
+Ulanganku terinspirasi dari **kesederhanaan Google Form**: guru cukup membuka browser, menulis pertanyaan, menekan publish/share, dan membagikan satu tautan singkat kepada murid tanpa proses pendaftaran kelas yang rumit.
+
+Namun dalam praktiknya, Google Form dirancang sebagai pembuat formulir dan survei umum—bukan aplikasi ujian khusus sekolah. Guru yang memakai Google Form untuk ulangan harian, UTS, atau UAS sering harus memasang add-on pihak ketiga untuk timer, berhadapan dengan keterbatasan format soal (seperti menjodohkan, mengurutkan, pecahan matematika, atau aksara Jawa), kesulitan menilai jawaban isian/uraian secara otomatis, serta tidak bisa menampilkan pembahasan soal yang salah tanpa sekaligus membocorkan kunci jawaban.
+
+**Ulanganku** mempertahankan alur berbagi tautan secepat Google Form, sambil membangun kontrol ujian, penilaian AI, dan analitik kelas langsung di dalam satu aplikasi.
+
+---
+
+## Kelebihan Dibanding Google Form
+
+- **Timer ujian bawaan & tervalidasi server**: batas waktu pengerjaan dihitung dari `started_at` di server dengan toleransi pengumpulan otomatis saat waktu habis, serta peringatan konfirmasi jika murid tidak sengaja menekan tombol kembali/keluar. Di Google Form, timer membutuhkan add-on eksternal.
+- **Murid mengerjakan tanpa login**: murid cukup membuka tautan `/{namaUlangan}` dan mengisi nama lengkap tanpa harus masuk ke akun Google.
+- **9 format jawaban + konten kaya**: mendukung pilihan ganda, pilihan ganda kompleks (*multiple select*), benar/salah, jawaban singkat, isian rumpang, numerik, menjodohkan (*matching*), mengurutkan (*ordering*), dan uraian (*essay*), lengkap dengan bacaan/cerita Markdown, tabel Markdown, gambar soal, rendering pecahan vertikal, serta keyboard aksara Jawa otomatis saat soal terdeteksi berbahasa/beraksara Jawa.
+- **Penilaian AI otomatis + koreksi manual**: jawaban singkat, isian rumpang, numerik, dan uraian dinilai otomatis oleh Gemini (`gemini-3.5-flash-lite` dengan fallback otomatis ke model sehat lainnya), dan guru tetap dapat meninjau atau mengubah nilai per soal dari halaman **Hasil**.
+- **Pengaturan lanjutan khusus ujian**:
+  - Acak urutan soal per sesi murid dan tampilkan/sembunyikan nilai akhir.
+  - **Lihat soal yang salah saat selesai**: menampilkan daftar soal yang salah/belum tepat beserta jawaban murid dan penjelasan jawaban **tanpa membocorkan kunci jawaban**.
+  - Kontrol mengulang & batas maksimal percobaan per perangkat (`allowRetake` dan `maxAttempts`), dengan statistik mengambil nilai terbaik per perangkat.
+  - Mode **Preview** interaktif untuk menguji ulangan dari sudut pandang murid sebelum dipublikasikan, plus kustomisasi banner ulangan, warna aksen, nama, dan logo sekolah (PRO).
+- **Auto-save & pemulihan sesi**: jawaban murid tersimpan otomatis berkala; jika koneksi terputus atau tab tertutup, murid dapat melanjutkan sesi pada perangkat yang sama.
+- **Live monitoring & analitik**: pantau peserta yang sedang mengerjakan, terputus, atau selesai beserta distribusi nilai dan deteksi soal tersulit.
+- **Template, Bantuan AI, & MCP**: tersedia 24 template soal bawaan siap pakai, katalog template publik/pribadi, generator soal AI batch hingga 200 soal dengan distribusi kunci A/B/C/D seimbang, serta integrasi Remote & Local MCP agar AI Agent (ChatGPT, Claude, Cursor, Antigravity, Gemini CLI) dapat menyusun ulangan langsung ke dashboard guru.
+
+---
+
+## Kekurangan Dibanding Google Form
+
+- **Belum terintegrasi otomatis dengan ekosistem Google Workspace**: belum ada ekspor satu klik ke Google Sheets, sinkronisasi nilai otomatis ke Google Classroom, atau lampiran langsung dari Google Drive seperti pada Google Form.
+- **Identitas murid berbasis perangkat tanpa login**: karena murid tidak login dengan akun Google, pelacakan percobaan bergantung pada `device_id` di browser. Jika murid berpindah perangkat atau menghapus penyimpanan browser, sistem menganggapnya sebagai perangkat baru.
+- **Fokus ujian, bukan pembuat formulir serbaguna**: belum mendukung logika percabangan bagian (*conditional sections / go to section based on answer*), pengumpulan unggahan file dari responden, grid skala linear/Likert untuk survei, atau kolaborasi pengeditan real-time banyak guru pada satu ulangan secara bersamaan.
+- **Ketergantungan setup & kuota saat self-host**: jika dijalankan mandiri (di luar layanan terkelola), admin perlu menyiapkan Vercel, Neon Postgres, kredensial Google OAuth, dan `GEMINI_API_KEY`, serta tunduk pada kuota/rate limit API masing-masing penyedia.
+- **Penilaian AI tetap butuh pengawasan guru**: untuk soal uraian bernuansa kompleks atau saat API AI mengalami lonjakan trafik, hasil penilaian AI sebaiknya tetap ditinjau guru melalui halaman hasil.
+
+---
+
+## Perbandingan Singkat
+
+| Aspek | Ulanganku | Google Form |
+| --- | --- | --- |
+| Akses murid | Tanpa login (cukup nama) | Tanpa login atau wajib Google Workspace |
+| Timer ujian | Bawaan + validasi deadline di server | Membutuhkan add-on pihak ketiga |
+| Format soal | 9 tipe (termasuk menjodohkan, mengurutkan, numerik, tabel Markdown, aksara Jawa) | Fokus formulir umum (tidak ada matching/ordering/aksara Jawa bawaan) |
+| Penilaian isian & uraian | Otomatis oleh AI + koreksi manual guru | Manual atau pencocokan teks persis |
+| Ulasan soal salah tanpa kunci | Didukung (`showWrongQuestions`, hanya soal salah, jawaban murid, & penjelasan) | Umumnya menampilkan skor/kunci atau hanya daftar benar-salah |
+| Integrasi Sheets / Classroom | Belum tersedia (native) | Native di Google Workspace |
+| Survei bercabang & upload file murid | Belum tersedia | Tersedia lengkap |
+
+---
+
+## Tipe Soal & Fitur Utama
+
+Setiap soal memiliki bobot `1–100`, gambar opsional (disimpan di database dan dilayani lewat `/api/img/:id`), serta kolom penjelasan jawaban opsional.
+
+| Tipe / Format | Penilaian |
+| --- | --- |
+| Pilihan ganda, pilihan ganda kompleks, Benar/Salah | Otomatis di server |
+| Menjodohkan (*matching*), Mengurutkan (*ordering*) | Otomatis di server |
+| Jawaban singkat, Isian rumpang, Numerik | Validator matematis/teks (normalisasi huruf, koma/titik desimal, pecahan/persen) + penilaian AI |
+| Uraian (*essay*) | Penilaian AI berbasis rubrik + koreksi manual oleh guru |
+| Soal cerita, Soal cerita + gambar, Soal bergambar | Mendukung teks bacaan & tabel Markdown dengan format jawaban di atas |
+
+Fitur tambahan di dashboard:
+- **Mengerjakan berkali-kali**: aktifkan `Boleh mengulang` dan atur `Maksimal percobaan` (kosongkan untuk tanpa batas, atau minimal `2`). Tiap percobaan tercatat terpisah dan statistik memakai nilai tertinggi per perangkat.
+- **Kunci otomatis terkunci saat ada peserta**: setelah ada minimal 1 murid mulai mengerjakan, daftar soal otomatis dikunci agar penilaian adil, sementara pengaturan lanjutan (durasi, kelas, petunjuk, acak soal, tampilkan nilai, lihat soal salah, boleh mengulang, banner) tetap dapat diubah.
+
+---
+
+## Tech Stack & Struktur Proyek
+
+- **Frontend**: React 19, TypeScript 5.7, Vite 8, Tailwind CSS v4 (`src/`)
+- **Backend**: Vercel Serverless Functions Node.js (`api/index.ts`, `api/auth/logout.ts`, `api/_lib/*`)
+- **Database**: Neon Serverless Postgres (`schema.sql` dan migrasi otomatis di `api/_lib/db.ts`)
+- **AI**: Google AI Studio Gemini API (`api/_lib/gemini.ts`, `api/_lib/ai-grading.ts`, `api/_lib/pro.ts`)
+- **MCP**: Remote HTTP MCP + OAuth 2.1 PKCE (`api/_lib/mcp-remote.ts`) dan Local stdio MCP (`mcp/server.ts`)
+- **Routing SPA & API**: `vercel.json`
+
+### Daftar Route Aplikasi
+
+| URL | Fungsi |
 | --- | --- |
 | `/` | Landing page |
-| `/login` | Login Google |
-| `/dashboard` | Beranda dashboard |
-| `/dashboard/ulangan`, `/dashboard/ulangan/:id` | Daftar ulangan, editor |
-| `/dashboard/hasil`, `/dashboard/hasil/:id` | Hasil & analitik, detail |
-| `/template` | Katalog template publik dan pengelolaan template milik guru |
-| `/template/:slug` | Detail template dan aksi untuk menggunakan atau mengelolanya |
-| `/{namaUlangan}` | Halaman murid (tanpa login) |
+| `/login` | Login Google (guru) |
+| `/dashboard` | Beranda dashboard, ringkasan, dan aktivitas terbaru |
+| `/dashboard/ulangan`, `/dashboard/ulangan/:id` | Daftar ulangan & editor soal/pengaturan |
+| `/dashboard/hasil`, `/dashboard/hasil/:id` | Hasil, analitik kelas, dan koreksi per murid |
+| `/dashboard/pengaturan` | Tema, warna aksen, dan konfigurasi AI kustom (PRO) |
+| `/dashboard/pro`, `/unlockpro` | Pengaturan branding PRO & aktivasi akses PRO |
+| `/preview/:id` | Simulasi pengerjaan ulangan untuk guru |
+| `/template`, `/template/:slug` | Katalog template publik dan pengelolaan template guru |
+| `/{namaUlangan}` | Halaman pengerjaan ulangan untuk murid (tanpa login) |
 
-URL ulangan selalu memakai origin yang sedang dibuka (`window.location.origin`), jadi otomatis `https://ulanganku.vercel.app/{namaUlangan}` di produksi.
+URL ulangan selalu memakai origin yang sedang dibuka (`window.location.origin`), sehingga otomatis mengikuti domain produksi atau preview yang aktif.
 
-## Setup
+---
 
-1. **Database**: di Vercel buka Storage > Create > Neon (Postgres). `DATABASE_URL` terisi otomatis.
-2. **Google OAuth**: Google Cloud Console > APIs & Services > Credentials > Create OAuth client ID > Web application.
-   - Authorized redirect URI (daftarkan semua domain yang dipakai):
-     - `https://ulanganku.vercel.app/api/auth/google/callback`
-     - `https://www.myulangan.my.id/api/auth/google/callback`
-     - (opsional, bila apex dipakai) `https://myulangan.my.id/api/auth/google/callback`
-   - Authorized JavaScript origins: `https://ulanganku.vercel.app`, `https://www.myulangan.my.id`
-   - Untuk lokal tambahkan `http://localhost:3000/api/auth/google/callback`
-3. **Environment variables** di Vercel (lihat `.env.example`): `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET` (`openssl rand -hex 32`), dan `GEMINI_API_KEY` untuk chatbot. Opsional: `GEMINI_MODEL` untuk mengganti model default (default `gemini-4-hydrogen`).
-4. Buat API key di [Google AI Studio](https://aistudio.google.com/apikey), lalu isi `GEMINI_API_KEY` di Vercel > Project Settings > Environment Variables untuk Production, Preview, dan/atau Development yang digunakan. Opsional, atur `GEMINI_MODEL=gemini-4-hydrogen`. Jangan menaruh key di kode frontend atau meng-commit `.env`.
-5. Deploy. Lokal: `pnpm install && vercel dev` (butuh Vercel CLI agar `/api` berjalan; `pnpm dev` saja hanya frontend).
+## Dokumentasi Terkait
 
-Chatbot tampil sebagai tombol **Bantuan AI** di landing page dan dashboard. Backend memakai Gemini API Google AI Studio (`https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`) dengan model default `gemini-4-hydrogen`; endpoint publik dibatasi panjang riwayat, jumlah permintaan per IP per instance serverless, dan waktu tunggu. Pesan error membedakan masalah API key, kuota, izin, model, dan gangguan provider. Untuk pengguna PRO, pemilih model tersedia di area input pada landing page dan dashboard dengan pilihan model `gemini-3.5-flash-lite`, `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-3.8-flash`, `gemini-4-argon`, dan `gemini-4-hydrogen`. Model pilihan disimpan di browser dan tetap divalidasi di server. Penilaian jawaban terbuka ujian selalu memakai `gemini-5-flash-lite` secara terpisah. API key hanya dibaca server melalui `GEMINI_API_KEY`; tidak pernah dikirim ke browser.
-
-Perintah pembuatan ulangan AI mendukung soal pilihan ganda, pilihan ganda kompleks, benar/salah, jawaban singkat, isian rumpang, numerik, menjodohkan, mengurutkan, dan uraian. Permintaan hingga 200 soal diproses dalam batch, divalidasi, diperiksa kemiripannya, dan disimpan secara bertahap agar batch yang berhasil tidak perlu dibuat ulang saat batch berikutnya gagal. Guru tetap perlu memeriksa draf sebelum dipublikasikan. Durasi yang disebut eksplisit oleh guru dipertahankan; jika tidak disebut, aplikasi memberi perkiraan awal yang bisa diedit.
-
-Database membuat/memperbarui skema pada request API pertama setelah deploy dan menambahkan 24 template bawaan. Perubahan skema memakai `schema_meta`; jangan menghapus tabel `schema_meta` di database produksi kecuali memang ingin migrasi dijalankan ulang. Template milik guru dapat disimpan sebagai draf, diatur publik/privat, diterbitkan, diduplikasi, digunakan untuk membuat draf ulangan, dan dihapus oleh pemiliknya. Endpoint server memeriksa kepemilikan/visibilitas; kunci jawaban pada template publik tidak dikirim ke katalog/detail publik.
-
-Logout memakai endpoint terpisah `api/auth/logout.ts`, agar penghapusan cookie tidak bergantung pada database atau verifikasi sesi.
-
-Catatan: URL preview Vercel (`*-git-*.vercel.app`) harus didaftarkan satu per satu di Google bila ingin login di sana.
-
-## Tipe soal
-
-Dipilih per soal di editor (dashboard):
-
-| Tipe | Penilaian |
-| --- | --- |
-| Pilihan ganda, pilihan ganda kompleks, Benar/Salah | Otomatis |
-| Jawaban singkat, isian rumpang, numerik | Otomatis (tidak peka huruf besar/kecil; angka `7,5` = `7.5`; bisa beberapa jawaban benar) |
-| Menjodohkan, mengurutkan | Otomatis |
-| Uraian | Manual oleh guru (Hasil > klik nama murid > beri nilai), dengan rubrik dan penjelasan opsional |
-| Soal cerita, soal cerita + gambar, soal bergambar | Bisa memakai format jawaban yang sesuai dari editor |
-
-Setiap soal punya bobot (1–100). Gambar diunggah ke tabel `images` dan dilayani lewat `/api/img/:id`.
-
-## Mengerjakan berkali-kali
-
-Di pengaturan ulangan: aktifkan "Izinkan mengerjakan berkali-kali" dan (opsional) batas jumlah percobaan. Tiap percobaan tercatat terpisah; statistik memakai nilai terbaik per perangkat.
-
-## Performa
-
-Samakan region Function Vercel dengan region database Neon (Vercel: Settings > Functions > Function Region) agar tiap query cepat. Skema database hanya dimigrasi sekali (ditandai tabel `schema_meta`); selanjutnya cukup 1 query pengecekan per cold start.
+- [SETUP.md](./SETUP.md) — panduan setup lokal, environment variables, database Neon, Google OAuth, Gemini API, deployment Vercel, dan optimasi performa.
+- [mcp/README.md](./mcp/README.md) — panduan menghubungkan Remote MCP (`/api/mcp`) dan Local stdio MCP ke ChatGPT, Claude, Cursor, Antigravity, atau Gemini CLI.
