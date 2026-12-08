@@ -171,15 +171,22 @@ export async function deleteTemplate(userId: string, id: string) {
 
 const IMAGE_QUOTA = 400;
 
-async function cloneQuestionImages(questions: Question[], userId: string): Promise<Question[]> {
+async function cloneQuestionImages(questions: Question[], userId: string, sourceOwnerId: string | null): Promise<Question[]> {
   const imageIds = [...new Set(questions.map((question) => question.image?.replace("/api/img/", "")).filter((value): value is string => Boolean(value)))];
   if (!imageIds.length) return questions;
   const [count] = await q("SELECT count(*)::int AS n FROM images WHERE owner_id = $1", [userId]);
   if (Number(count?.n ?? 0) + imageIds.length > IMAGE_QUOTA) {
     throw new HttpError(400, "Batas jumlah gambar tercapai.");
   }
-  const placeholders = imageIds.map((_, index) => `$${index + 1}`).join(", ");
-  const rows = await q(`SELECT id, mime, data, size FROM images WHERE id::text IN (${placeholders})`, imageIds);
+  const rows = sourceOwnerId
+    ? await q(
+        `SELECT id, mime, data, size FROM images WHERE owner_id = $1 AND id::text IN (${imageIds.map((_, index) => `$${index + 2}`).join(", ")})`,
+        [sourceOwnerId, ...imageIds],
+      )
+    : await q(
+        `SELECT id, mime, data, size FROM images WHERE id::text IN (${imageIds.map((_, index) => `$${index + 1}`).join(", ")})`,
+        imageIds,
+      );
   const byId = new Map(rows.map((row: any) => [String(row.id), row]));
   const replacements = new Map<string, string>();
   for (const imageId of imageIds) {
@@ -210,7 +217,7 @@ export async function duplicateTemplate(userId: string, id: string) {
   const name = `${sourceTemplate.name.slice(0, 88)} (Salinan)`;
   const slug = `${slugify(name).slice(0, 52)}-${randomBytes(3).toString("hex")}`;
   const copiedQuestions = sourceTemplate.reusableQuestions.map((question: any) => ({ ...question, id: randomBytes(6).toString("hex") }));
-  const questions = await cloneQuestionImages(copiedQuestions, userId);
+  const questions = await cloneQuestionImages(copiedQuestions, userId, sourceTemplate.ownerId);
   const [row] = await q(
     `INSERT INTO templates (owner_id, name, slug, description, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13::jsonb,'private','draft',false) RETURNING *`,
@@ -243,7 +250,7 @@ export async function useTemplate(userId: string, id: string) {
     : template.isBuiltin
       ? getBuiltinTemplateQuestions(template.slug)
       : [];
-  let questions: Question[] = await cloneQuestionImages(reusableQuestions.map((question: any) => ({ ...question, id: randomBytes(6).toString("hex") })), userId);
+  let questions: Question[] = await cloneQuestionImages(reusableQuestions.map((question: any) => ({ ...question, id: randomBytes(6).toString("hex") })), userId, template.ownerId);
   if (!questions.length && template.isBuiltin) {
     throw new HttpError(409, "Soal contoh template bawaan belum tersedia. Muat ulang halaman setelah deployment terbaru.");
   }

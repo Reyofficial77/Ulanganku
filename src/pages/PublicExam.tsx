@@ -9,6 +9,7 @@ import { getFormatLabel } from "../lib/questions";
 import { formatClock } from "../lib/format";
 import { uid, useTitle } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
+import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
 import NotFound from "./NotFound";
 
 type Phase = "loading" | "notfound" | "closed" | "intro" | "exam" | "result" | "error";
@@ -220,10 +221,15 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
   const [error, setError] = useState<string | null>(null);
 
   async function submit() {
+    const checked = validateStudentName(name);
+    if (!checked.ok) {
+      setError(checked.error);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await onStart(name);
+      await onStart(checked.value);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -248,10 +254,21 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
           placeholder={t("Tulis namamu", "Enter your name")}
           value={name}
           maxLength={60}
+          autoComplete="name"
+          spellCheck={false}
           autoFocus
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => {
+            setName(stripUnsafeNameChars(event.target.value));
+            if (error) setError(null);
+          }}
           onKeyDown={(event) => event.key === "Enter" && name.trim().length >= 2 && !busy && submit()}
         />
+        <small className="muted">
+          {t(
+            "Gunakan nama asli yang sopan (huruf, angka, spasi, titik, tanda hubung, atau apostrof).",
+            "Use a polite real name (letters, numbers, spaces, periods, hyphens, or apostrophes).",
+          )}
+        </small>
       </label>
 
       <ul className="rules">

@@ -105,8 +105,22 @@ export async function requireUser(req: VercelRequest): Promise<SessionUser> {
 export function assertSameOrigin(req: VercelRequest) {
   const method = (req.method ?? "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+  const fetchSite = String(req.headers["sec-fetch-site"] ?? "").trim().toLowerCase();
+  if (fetchSite === "cross-site") {
+    throw new HttpError(403, "Origin tidak diizinkan.");
+  }
   const sourceHeader = req.headers.origin || req.headers.referer;
-  if (!sourceHeader) return;
+  if (!sourceHeader) {
+    const contentType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+    if (
+      contentType === "application/x-www-form-urlencoded" ||
+      contentType === "multipart/form-data" ||
+      contentType === "text/plain"
+    ) {
+      throw new HttpError(403, "Content-Type tidak diizinkan tanpa origin.");
+    }
+    return;
+  }
   const allowedHosts = [req.headers["x-forwarded-host"], req.headers.host]
     .flatMap((value) => String(value ?? "").split(","))
     .map((value) => value.trim().toLowerCase())

@@ -69,10 +69,21 @@ export function getStatusLabel(status: "draft" | "published" | "closed") {
   return tr("Ditutup", "Closed");
 }
 
+/** Netralisir sel CSV agar tidak dieksekusi sebagai rumus saat dibuka di Excel/Sheets. */
+export function sanitizeCsvCell(cell: string | number | null | undefined): string {
+  if (cell === null || cell === undefined) return "";
+  if (typeof cell === "number") return Number.isFinite(cell) ? String(cell) : "";
+  const cleaned = String(cell)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, "");
+  const safe = /^[\s]*[=+\-@\t\r]/.test(cleaned) ? `'${cleaned}` : cleaned;
+  return safe.replace(/"/g, '""');
+}
+
 export function downloadCsv(filename: string, rows: (string | number | null)[][]) {
   // Titik koma sebagai pemisah agar terbuka benar di Excel lokal Indonesia.
   const body = rows
-    .map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(";"))
+    .map((row) => row.map((cell) => `"${sanitizeCsvCell(cell)}"`).join(";"))
     .join("\r\n");
   const blob = new Blob(["\ufeff" + body], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);

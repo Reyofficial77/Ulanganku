@@ -178,11 +178,17 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
     if (responseType !== "code") {
       const page = oauthErrorPage("Permintaan tidak valid", "response_type harus bernilai code.");
       ctx.res.setHeader("Content-Type", "text/html; charset=utf-8");
+      ctx.res.setHeader("Cache-Control", "no-store");
+      ctx.res.setHeader("X-Content-Type-Options", "nosniff");
+      ctx.res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
       return ctx.res.status(page.status).send(page.html);
     }
     if (!/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge) || codeChallengeMethod !== "S256") {
       const page = oauthErrorPage("PKCE wajib (S256)", "Client MCP harus mengirim code_challenge dan code_challenge_method=S256.");
       ctx.res.setHeader("Content-Type", "text/html; charset=utf-8");
+      ctx.res.setHeader("Cache-Control", "no-store");
+      ctx.res.setHeader("X-Content-Type-Options", "nosniff");
+      ctx.res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
       return ctx.res.status(page.status).send(page.html);
     }
 
@@ -192,6 +198,9 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
     if (!client || !allowedUris.includes(redirectUri)) {
       const page = oauthErrorPage("Client atau Redirect URI tidak valid", "Client OAuth MCP tidak terdaftar atau redirect_uri tidak cocok.");
       ctx.res.setHeader("Content-Type", "text/html; charset=utf-8");
+      ctx.res.setHeader("Cache-Control", "no-store");
+      ctx.res.setHeader("X-Content-Type-Options", "nosniff");
+      ctx.res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
       return ctx.res.status(page.status).send(page.html);
     }
 
@@ -1102,11 +1111,10 @@ async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string)
           result: { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] },
         };
       } catch (toolError) {
+        if (!(toolError instanceof HttpError)) console.error("MCP tool call error:", toolError);
         const message = toolError instanceof HttpError
           ? `[HTTP ${toolError.status}] ${toolError.message}`
-          : toolError instanceof Error
-            ? toolError.message
-            : String(toolError);
+          : "Terjadi kesalahan internal server.";
         return {
           jsonrpc: "2.0",
           id: msg.id,
@@ -1146,10 +1154,11 @@ async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string)
 
     return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${method}` } };
   } catch (err) {
+    console.error("MCP JSON-RPC error:", err);
     return {
       jsonrpc: "2.0",
       id: msg.id,
-      error: { code: -32603, message: err instanceof Error ? err.message : "Internal error" },
+      error: { code: -32603, message: "Terjadi kesalahan internal server." },
     };
   }
 }

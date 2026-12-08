@@ -125,7 +125,7 @@ export function formatDocsForPrompt(docs: ChatDoc[]): string {
   const blocks: string[] = [];
   for (const doc of docs) {
     if (budget <= 0) break;
-    const text = doc.text.slice(0, budget);
+    const text = doc.text.slice(0, budget).replace(/<\/dokumen>/gi, "&lt;/dokumen&gt;");
     budget -= text.length;
     blocks.push(`<dokumen nama="${doc.name}"${doc.truncated ? " dipotong=\"ya\"" : ""}>\n${text}\n</dokumen>`);
   }
