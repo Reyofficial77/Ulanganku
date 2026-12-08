@@ -9,12 +9,12 @@ export type AiGradeMap = Record<string, number>;
 
 const FAST_STATIC_FALLBACKS = [
   "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.7-flash",
   "gemini-3.6-flash",
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
+  "gemini-4-argon",
 ];
 
 function staticFallbackModels(): string[] {
@@ -124,13 +124,13 @@ export async function gradePendingAnswersWithAi(
   };
 
   let succeeded = await tryModels([AI_GRADER_MODEL]);
+  if (!succeeded && deadline - Date.now() > 3_500) {
+    succeeded = await tryModels(staticFallbackModels());
+  }
   if (!succeeded && deadline - Date.now() > 4_000) {
     const discovered = await discoverGeminiModels();
     const fastDiscovered = discovered.filter((id) => !/pro/i.test(id));
     succeeded = await tryModels(fastDiscovered);
-    if (!succeeded && deadline - Date.now() > 3_500) {
-      succeeded = await tryModels(staticFallbackModels());
-    }
     if (!succeeded && deadline - Date.now() > 3_500) {
       succeeded = await tryModels(discovered);
     }

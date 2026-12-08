@@ -159,10 +159,10 @@ export default function Results({ id }: { id: string }) {
             <Icon name={aiGrading ? "sparkle" : "edit"} size={16} />
             <span style={{ flex: 1 }}>
               {aiGrading
-                ? t(`Model gemini-5-flash-lite sedang menilai ${summary.pendingReview} pengerjaan dengan jawaban singkat/uraian...`, `Model gemini-5-flash-lite is grading ${summary.pendingReview} submission(s) with short/essay answers...`)
+                ? t(`Model gemini-3.5-flash-lite sedang menilai ${summary.pendingReview} pengerjaan dengan jawaban singkat/uraian...`, `Model gemini-3.5-flash-lite is grading ${summary.pendingReview} submission(s) with short/essay answers...`)
                 : aiGradeError
                   ? t(`${summary.pendingReview} jawaban singkat/uraian masih menunggu penilaian AI (${aiGradeError}).`, `${summary.pendingReview} short/essay answers are still awaiting AI grading (${aiGradeError}).`)
-                  : t(`${summary.pendingReview} jawaban singkat/uraian masih menunggu penilaian AI (gemini-5-flash-lite). Buka Periksa untuk melihat status atau mengoreksi nilai secara opsional.`, `${summary.pendingReview} short/essay answers are awaiting AI grading (gemini-5-flash-lite). Open Review to inspect or optionally adjust scores.`)}
+                  : t(`${summary.pendingReview} jawaban singkat/uraian masih menunggu penilaian AI (gemini-3.5-flash-lite). Buka Periksa untuk melihat status atau mengoreksi nilai secara opsional.`, `${summary.pendingReview} short/essay answers are awaiting AI grading (gemini-3.5-flash-lite). Open Review to inspect or optionally adjust scores.`)}
             </span>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => void runExamAiGrading()} disabled={aiGrading}>
               <Icon name="sparkle" size={14} /> {aiGrading ? t("Menilai...", "Grading...") : t("Nilai otomatis AI", "Auto-grade with AI")}

@@ -110,10 +110,10 @@ export default function Home({ name }: { name: string }) {
                 <Icon name={aiGrading ? "sparkle" : "edit"} size={16} />
                 <span style={{ flex: 1 }}>
                   {aiGrading
-                    ? t(`Model gemini-5-flash-lite sedang menilai ${data.stats.pendingReview} pengerjaan dengan jawaban singkat/uraian...`, `Model gemini-5-flash-lite is grading ${data.stats.pendingReview} submission(s) with short/essay answers...`)
+                    ? t(`Model gemini-3.5-flash-lite sedang menilai ${data.stats.pendingReview} pengerjaan dengan jawaban singkat/uraian...`, `Model gemini-3.5-flash-lite is grading ${data.stats.pendingReview} submission(s) with short/essay answers...`)
                     : aiGradeError
                       ? t(`${data.stats.pendingReview} jawaban singkat/uraian masih menunggu penilaian AI (${aiGradeError}).`, `${data.stats.pendingReview} short/essay answers are still waiting for AI grading (${aiGradeError}).`)
-                      : t(`${data.stats.pendingReview} jawaban singkat/uraian masih menunggu penilaian AI (gemini-5-flash-lite). Buka Hasil & Analitik untuk memeriksa hasil atau mengoreksi nilai bila diperlukan.`, `${data.stats.pendingReview} short/essay answers are awaiting AI grading (gemini-5-flash-lite). Open Results & Analytics to inspect or adjust scores if needed.`)}
+                      : t(`${data.stats.pendingReview} jawaban singkat/uraian masih menunggu penilaian AI (gemini-3.5-flash-lite). Buka Hasil & Analitik untuk memeriksa hasil atau mengoreksi nilai bila diperlukan.`, `${data.stats.pendingReview} short/essay answers are awaiting AI grading (gemini-3.5-flash-lite). Open Results & Analytics to inspect or adjust scores if needed.`)}
                 </span>
                 <button type="button" className="btn btn-outline btn-sm" onClick={() => void runDashboardAiGrading()} disabled={aiGrading}>
                   <Icon name="sparkle" size={14} /> {aiGrading ? t("Menilai...", "Grading...") : t("Nilai otomatis AI", "Auto-grade with AI")}

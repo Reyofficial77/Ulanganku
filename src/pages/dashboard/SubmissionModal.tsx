@@ -156,7 +156,7 @@ export default function SubmissionModal({
       {aiGrading && data && (
         <div className="notice" role="status">
           <Icon name="sparkle" size={16} />
-          <span>{t("Model", "Model")} <code>gemini-5-flash-lite</code> {t(`sedang menilai ${data.submission.pending} jawaban terbuka...`, `is grading ${data.submission.pending} open-ended answer(s)...`)}</span>
+          <span>{t("Model", "Model")} <code>gemini-3.5-flash-lite</code> {t(`sedang menilai ${data.submission.pending} jawaban terbuka...`, `is grading ${data.submission.pending} open-ended answer(s)...`)}</span>
         </div>
       )}
       {data && !canGrade && hasEssay && (

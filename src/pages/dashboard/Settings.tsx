@@ -239,8 +239,8 @@ export default function Settings() {
                   />
                   <small>
                     {t(
-                      `Mendukung format Markdown seperti README.md (${customPrompt.length}/6000 karakter). Penilaian jawaban uraian murid tetap menggunakan model gemini-5-flash-lite.`,
-                      `Supports README.md-style Markdown (${customPrompt.length}/6000 characters). Student essay grading continues to use gemini-5-flash-lite.`,
+                      `Mendukung format Markdown seperti README.md (${customPrompt.length}/6000 karakter). Penilaian jawaban uraian murid tetap menggunakan model gemini-3.5-flash-lite.`,
+                      `Supports README.md-style Markdown (${customPrompt.length}/6000 characters). Student essay grading continues to use gemini-3.5-flash-lite.`,
                     )}
                   </small>
                 </label>

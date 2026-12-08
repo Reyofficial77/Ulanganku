@@ -407,7 +407,7 @@ function AnswerEditor({ question, locked, onChange }: { question: Question; lock
     <div>
       <div className="info-note essay-note">
         <Icon name="edit" size={16} />
-        <p>{t("Murid menjawab dengan teks panjang. Jawaban dinilai oleh AI (gemini-5-flash-lite) atau manual oleh guru dari halaman Hasil, dengan nilai 0 sampai bobot soal.", "Students write a long-form answer. Responses are graded by AI (gemini-5-flash-lite) or manually by the teacher on the Results page, up to the question's points.")}</p>
+        <p>{t("Murid menjawab dengan teks panjang. Jawaban dinilai oleh AI (gemini-3.5-flash-lite) atau manual oleh guru dari halaman Hasil, dengan nilai 0 sampai bobot soal.", "Students write a long-form answer. Responses are graded by AI (gemini-3.5-flash-lite) or manually by the teacher on the Results page, up to the question's points.")}</p>
       </div>
       <label className="field">
         <span>{t("Pedoman penilaian", "Grading rubric")} <small>({t("opsional, hanya terlihat oleh guru", "optional, teacher only")})</small></span>

@@ -484,8 +484,8 @@ export default function ExamPreview({ id }: { id: string }) {
                   <Icon name="sparkle" size={16} />
                   <span>
                     {t(
-                      `${previewResult.pendingAi} jawaban isian/uraian dijawab. Pada ujian asli, soal tersebut akan dinilai otomatis oleh AI (gemini-5-flash-lite).`,
-                      `${previewResult.pendingAi} short/essay answer(s) provided. In a real exam, these are auto-graded by AI (gemini-5-flash-lite).`,
+                      `${previewResult.pendingAi} jawaban isian/uraian dijawab. Pada ujian asli, soal tersebut akan dinilai otomatis oleh AI (gemini-3.5-flash-lite).`,
+                      `${previewResult.pendingAi} short/essay answer(s) provided. In a real exam, these are auto-graded by AI (gemini-3.5-flash-lite).`,
                     )}
                   </span>
                 </div>

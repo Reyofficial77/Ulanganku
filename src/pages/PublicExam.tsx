@@ -809,7 +809,7 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
         {result && result.pending > 0 && (
           <div className="notice" role="status" aria-live="polite">
             <Icon name={grading ? "sparkle" : "clock"} size={16} />
-            <span>{grading ? t(`Model gemini-5-flash-lite sedang memeriksa ${result.pending} jawaban singkat, isian, dan uraian. Nilai akan diperbarui otomatis.`, `Model gemini-5-flash-lite is grading ${result.pending} short-answer, fill-in, and essay response(s). Scores will update automatically.`) : error || t(`${result.pending} jawaban masih menunggu penilaian AI.`, `${result.pending} answer(s) awaiting AI grading.`)}</span>
+            <span>{grading ? t(`Model gemini-3.5-flash-lite sedang memeriksa ${result.pending} jawaban singkat, isian, dan uraian. Nilai akan diperbarui otomatis.`, `Model gemini-3.5-flash-lite is grading ${result.pending} short-answer, fill-in, and essay response(s). Scores will update automatically.`) : error || t(`${result.pending} jawaban masih menunggu penilaian AI.`, `${result.pending} answer(s) awaiting AI grading.`)}</span>
             {!grading && <button className="btn btn-outline btn-sm" type="button" onClick={() => { autoAttempted.current = true; void runAiGrading(); }}>{t("Coba lagi", "Retry")}</button>}
           </div>
         )}
