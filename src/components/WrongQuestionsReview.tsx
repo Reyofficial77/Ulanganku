@@ -56,8 +56,8 @@ export default function WrongQuestionsReview({
           <h2>{t("Ulasan soal yang salah", "Wrong questions review")}</h2>
           <p>
             {t(
-              "Menampilkan soal yang belum tepat, jawabanmu, jawaban yang benar, dan penjelasan jawaban.",
-              "Shows questions you missed, your answers, the correct answers, and explanations.",
+              "Menampilkan soal yang belum tepat, jawabanmu, serta pembahasan lengkap beserta jawaban yang benar di akhir penjelasan.",
+              "Shows questions you missed, your answers, and explanations ending with the correct answer.",
             )}
           </p>
         </div>
@@ -84,6 +84,100 @@ export default function WrongQuestionsReview({
           item.format === "short_answer" ||
           item.format === "fill_blank" ||
           item.format === "numeric";
+
+        const isBlank = item.status === "blank";
+        const explanationText = item.explanation.trim();
+        const hasConclusion = /jadi,\s*jawaban yang benar|therefore,\s*the correct answer/i.test(explanationText);
+
+        const renderConclusion = () => {
+          if (isBlank) return null;
+          if (item.format === "multiple_choice" && typeof item.correctIndex === "number" && item.options?.[item.correctIndex] !== undefined) {
+            const letter = String.fromCharCode(65 + item.correctIndex);
+            const optText = item.options[item.correctIndex];
+            return (
+              <>
+                {t("Jadi, jawaban yang benar adalah ", "Therefore, the correct answer is ")}
+                <strong>{letter}. <FractionText text={optText} /></strong>.
+              </>
+            );
+          }
+          if (item.format === "true_false" && typeof item.correctIndex === "number") {
+            const tfLabel = item.correctIndex === 0 ? t("Benar", "True") : t("Salah", "False");
+            return (
+              <>
+                {t("Jadi, jawaban yang benar adalah ", "Therefore, the correct answer is ")}
+                <strong>{tfLabel}</strong>.
+              </>
+            );
+          }
+          if (item.format === "multiple_select" && (item.correctIndices ?? []).length > 0) {
+            const sortedIndices = [...(item.correctIndices ?? [])].sort((a, b) => a - b);
+            return (
+              <>
+                {t("Jadi, jawaban yang benar adalah ", "Therefore, the correct answers are ")}
+                <strong>
+                  {sortedIndices.map((idx, pos) => (
+                    <Fragment key={idx}>
+                      {pos > 0 ? "; " : ""}
+                      {String.fromCharCode(65 + idx)}. <FractionText text={item.options?.[idx] ?? ""} />
+                    </Fragment>
+                  ))}
+                </strong>.
+              </>
+            );
+          }
+          if (isTextFormat && (item.acceptedAnswers ?? []).length > 0) {
+            const accepted = item.acceptedAnswers ?? [];
+            return (
+              <>
+                {t("Jadi, jawaban yang benar adalah ", "Therefore, the correct answer is ")}
+                <strong>
+                  {accepted.map((ans, ai) => (
+                    <Fragment key={ai}>
+                      {ai > 0 ? " / " : ""}
+                      <FractionText text={ans} />
+                    </Fragment>
+                  ))}
+                </strong>.
+              </>
+            );
+          }
+          if (item.format === "matching" && (item.studentMatches ?? []).some((m) => m.correctAnswer)) {
+            const matches = (item.studentMatches ?? []).filter((m) => m.correctAnswer);
+            return (
+              <>
+                {t("Jadi, pasangan jawaban yang benar adalah ", "Therefore, the correct matches are ")}
+                <strong>
+                  {matches.map((m, mi) => (
+                    <Fragment key={mi}>
+                      {mi > 0 ? "; " : ""}
+                      <FractionText text={m.left} /> → <FractionText text={m.correctAnswer ?? ""} />
+                    </Fragment>
+                  ))}
+                </strong>.
+              </>
+            );
+          }
+          if (item.format === "ordering" && (item.correctOrderItems ?? []).length > 0) {
+            const ordered = item.correctOrderItems ?? [];
+            return (
+              <>
+                {t("Jadi, urutan jawaban yang benar adalah ", "Therefore, the correct order is ")}
+                <strong>
+                  {ordered.map((text, idx) => (
+                    <Fragment key={idx}>
+                      {idx > 0 ? " → " : ""}
+                      {idx + 1}. <FractionText text={text} />
+                    </Fragment>
+                  ))}
+                </strong>.
+              </>
+            );
+          }
+          return null;
+        };
+
+        const conclusion = hasConclusion ? null : renderConclusion();
 
         return (
           <article className="review-item" key={item.id}>
@@ -122,10 +216,6 @@ export default function WrongQuestionsReview({
                     const chosen = Array.isArray(item.studentAnswer)
                       ? item.studentAnswer.includes(oi)
                       : item.studentAnswer === oi;
-                    const correct =
-                      item.format === "multiple_select"
-                        ? (item.correctIndices ?? []).includes(oi)
-                        : item.correctIndex === oi;
                     const displayOption =
                       item.format === "true_false"
                         ? option === "Benar"
@@ -137,14 +227,13 @@ export default function WrongQuestionsReview({
                     return (
                       <div
                         key={oi}
-                        className={`review-option ${correct ? "review-option-correct" : ""} ${chosen && !correct ? "review-option-wrong" : ""}`}
+                        className={`review-option ${chosen ? "review-option-wrong" : ""}`}
                       >
                         {(item.format === "multiple_choice" || item.format === "multiple_select") && (
                           <span className="option-letter">{String.fromCharCode(65 + oi)}</span>
                         )}
                         <span>{displayOption ?? <FractionText text={option} />}</span>
                         {chosen && <b>{t("Jawabanmu", "Your answer")}</b>}
-                        {correct && <b className="tag-key">{t("Jawaban benar", "Correct answer")}</b>}
                       </div>
                     );
                   })}
@@ -159,30 +248,15 @@ export default function WrongQuestionsReview({
             )}
 
             {isTextFormat && (
-              <div className="review-text">
-                <div>
-                  <small>{t("Jawabanmu", "Your answer")}</small>
-                  <p>
-                    {typeof item.studentAnswer === "string" && item.studentAnswer.trim() ? (
-                      <FractionText text={item.studentAnswer} />
-                    ) : (
-                      t("Tidak dijawab", "Unanswered")
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <small>{t("Jawaban benar", "Correct answer")}</small>
-                  <p>
-                    {(item.acceptedAnswers ?? []).length > 0
-                      ? (item.acceptedAnswers ?? []).map((ans, ai) => (
-                          <Fragment key={ai}>
-                            {ai > 0 ? "  /  " : ""}
-                            <FractionText text={ans} />
-                          </Fragment>
-                        ))
-                      : "–"}
-                  </p>
-                </div>
+              <div className="review-student-answer">
+                <small>{t("Jawabanmu", "Your answer")}</small>
+                <p>
+                  {typeof item.studentAnswer === "string" && item.studentAnswer.trim() ? (
+                    <FractionText text={item.studentAnswer} />
+                  ) : (
+                    t("Tidak dijawab", "Unanswered")
+                  )}
+                </p>
               </div>
             )}
 
@@ -199,63 +273,72 @@ export default function WrongQuestionsReview({
 
             {item.format === "matching" && (
               <div className="review-matching-list">
-                {(item.studentMatches ?? []).map((row, pairIndex) => {
-                  const isRight =
-                    Boolean(row.answer) &&
-                    row.answer!.trim().toLowerCase() === row.correctAnswer.trim().toLowerCase();
-                  return (
-                    <div key={pairIndex}>
-                      <span>
-                        <FractionText text={row.left} />
-                      </span>
-                      <span>
-                        {row.answer ? <FractionText text={row.answer} /> : t("Tidak dijawab", "Unanswered")}
-                      </span>
-                      <b className={isRight ? "tag-key" : "review-wrong-label"}>
-                        {t("Jawaban benar:", "Correct answer:")} <FractionText text={row.correctAnswer} />
-                      </b>
-                    </div>
-                  );
-                })}
+                {(item.studentMatches ?? []).map((row, pairIndex) => (
+                  <div key={pairIndex}>
+                    <span>
+                      <FractionText text={row.left} />
+                    </span>
+                    <span>
+                      {row.answer ? <FractionText text={row.answer} /> : t("Tidak dijawab", "Unanswered")}
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
 
             {item.format === "ordering" && (
-              <div className="review-text">
-                <div>
-                  <small>{t("Urutan jawabanmu", "Your submitted order")}</small>
-                  <div className="review-ordering-list">
-                    {(item.studentOrder ?? []).map((entry, idx) => (
-                      <div key={idx} className="review-ordering-row">
-                        <span className="review-ordering-rank">{entry.rank === null ? "—" : `${entry.rank}.`}</span>
-                        <span>
-                          <FractionText text={entry.text} />
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <small>{t("Urutan yang benar", "Correct order")}</small>
-                  <div className="review-ordering-list">
-                    {(item.correctOrderItems ?? []).map((text, idx) => (
-                      <div key={idx} className="review-ordering-row">
-                        <span className="review-ordering-rank">{idx + 1}.</span>
-                        <span>
-                          <FractionText text={text} />
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+              <div className="review-student-answer">
+                <small>{t("Urutan jawabanmu", "Your submitted order")}</small>
+                <div className="review-ordering-list">
+                  {(item.studentOrder ?? []).map((entry, idx) => (
+                    <div key={idx} className="review-ordering-row">
+                      <span className="review-ordering-rank">{entry.rank === null ? "—" : `${entry.rank}.`}</span>
+                      <span>
+                        <FractionText text={entry.text} />
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            {item.explanation.trim() && (
+            {isBlank ? (
               <div className="review-rubric">
-                <small>{t("Penjelasan jawaban", "Answer explanation")}</small>
-                <MarkdownContent content={item.explanation} disableLinks />
+                <small>{t("Pembahasan", "Explanation")}</small>
+                <p className="muted">
+                  {t(
+                    "Soal ini tidak dijawab, sehingga pembahasan dan kunci jawaban tidak ditampilkan.",
+                    "This question was left unanswered, so the explanation and answer key are hidden.",
+                  )}
+                </p>
               </div>
+            ) : (
+              (explanationText || conclusion || item.format === "essay") && (
+                <div className="review-rubric">
+                  <small>{t("Pembahasan", "Explanation")}</small>
+                  {explanationText && <MarkdownContent content={explanationText} disableLinks />}
+                  {conclusion ? (
+                    <p className="review-conclusion">
+                      {!explanationText &&
+                        t(
+                          "Pelajari kembali pertanyaan dan konsep pada soal di atas. ",
+                          "Review the question and concept above. ",
+                        )}
+                      {conclusion}
+                    </p>
+                  ) : (
+                    !explanationText &&
+                    item.format === "essay" && (
+                      <p className="muted">
+                        {t(
+                          "Pelajari kembali konsep inti pada soal ini untuk menyempurnakan jawaban uraianmu.",
+                          "Review the core concept of this question to improve your essay answer.",
+                        )}
+                      </p>
+                    )
+                  )}
+                </div>
+              )
             )}
           </article>
         );

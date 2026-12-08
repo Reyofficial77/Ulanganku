@@ -117,7 +117,6 @@ export type ResultsData = {
     id: string;
     studentName: string;
     attempt: number;
-    ipMasked: string;
     state: "done" | "working" | "disconnected";
     score: number | null;
     correct: number;
@@ -181,7 +180,7 @@ export type WrongQuestionReview = {
   correctIndices?: number[];
   acceptedAnswers?: string[];
   studentAnswer: AnswerValue | null;
-  studentMatches?: { left: string; answer: string | null; correctAnswer: string }[];
+  studentMatches?: { left: string; answer: string | null; correctAnswer?: string }[];
   studentOrder?: { rank: number | null; text: string }[];
   correctOrderItems?: string[];
   explanation: string;

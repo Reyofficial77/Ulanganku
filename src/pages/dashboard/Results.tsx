@@ -93,7 +93,7 @@ export default function Results({ id }: { id: string }) {
 
   function exportCsv() {
     downloadCsv(`${t("nilai", "scores")}-${slugify(exam.title) || "exam"}.csv`, [
-      [t("Nama", "Name"), t("Percobaan", "Attempt"), t("Status", "Status"), t("Soal benar", "Correct"), t("Total soal", "Total questions"), t("Nilai", "Score"), t("Waktu pengerjaan", "Duration"), "IP"],
+      [t("Nama", "Name"), t("Percobaan", "Attempt"), t("Status", "Status"), t("Soal benar", "Correct"), t("Total soal", "Total questions"), t("Nilai", "Score"), t("Waktu pengerjaan", "Duration")],
       ...submissions.map((s) => [
         s.studentName,
         s.attempt,
@@ -102,7 +102,6 @@ export default function Results({ id }: { id: string }) {
         s.total,
         s.score === null ? "" : String(s.score).replace(".", ","),
         formatClock(s.seconds),
-        s.ipMasked,
       ]),
     ]);
   }
@@ -222,7 +221,11 @@ export default function Results({ id }: { id: string }) {
                   <div className="table-row student-cols" key={s.id}>
                     <span className="student-name">
                       <Avatar name={s.studentName} size={32} />
-                      <b>{s.studentName}<small>{exam.allowRetake || s.attempt > 1 ? `${t("Percobaan", "Attempt")} ${s.attempt} · ` : ""}IP {s.ipMasked}</small><small className="show-sm">{s.correct}/{s.total} {t("benar", "correct")} · {formatClock(s.seconds)}</small></b>
+                      <b>
+                        {s.studentName}
+                        {s.attempt > 1 && <small>{t("Percobaan", "Attempt")} {s.attempt}</small>}
+                        <small className="show-sm">{s.correct}/{s.total} {t("benar", "correct")} · {formatClock(s.seconds)}</small>
+                      </b>
                     </span>
                     <span><em className={`badge ${s.state === "done" && s.pending > 0 ? "badge-warn" : `badge-${s.state}`}`}>{labelOf(s)}</em></span>
                     <span className="hide-sm">{s.correct}/{s.total}</span>

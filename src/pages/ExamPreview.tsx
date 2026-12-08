@@ -108,6 +108,7 @@ function buildPreviewWrongQuestion(
   answer: AnswerValue | undefined,
   status: "wrong" | "blank",
 ): WrongQuestionReview {
+  const isBlank = status === "blank";
   const item: WrongQuestionReview = {
     id: question.id,
     number: index + 1,
@@ -118,19 +119,19 @@ function buildPreviewWrongQuestion(
     image: question.image,
     text: question.text,
     studentAnswer: null,
-    explanation: (question.explanation ?? "").trim(),
+    explanation: isBlank ? "" : (question.explanation ?? "").trim(),
   };
 
   if (question.format === "multiple_choice" || question.format === "true_false") {
     item.options = question.options;
-    item.correctIndex = question.correctIndex;
+    if (!isBlank) item.correctIndex = question.correctIndex;
     item.studentAnswer = typeof answer === "number" ? answer : null;
   } else if (question.format === "multiple_select") {
     item.options = question.options;
-    item.correctIndices = question.correctIndices ?? [];
+    if (!isBlank) item.correctIndices = question.correctIndices ?? [];
     item.studentAnswer = Array.isArray(answer) ? answer : null;
   } else if (["short_answer", "fill_blank", "numeric"].includes(question.format)) {
-    item.acceptedAnswers = question.acceptedAnswers.filter((a) => a.trim());
+    if (!isBlank) item.acceptedAnswers = question.acceptedAnswers.filter((a) => a.trim());
     item.studentAnswer = typeof answer === "string" && answer.trim() ? answer : null;
   } else if (question.format === "matching") {
     let selected: Record<string, unknown> = {};
@@ -149,7 +150,7 @@ function buildPreviewWrongQuestion(
       return {
         left: pair.left,
         answer: typeof raw === "string" && raw.trim() ? raw : null,
-        correctAnswer: pair.right,
+        ...(isBlank ? {} : { correctAnswer: pair.right }),
       };
     });
   } else if (question.format === "ordering") {
@@ -172,9 +173,11 @@ function buildPreviewWrongQuestion(
       return 0;
     });
     item.studentOrder = shuffled;
-    item.correctOrderItems = question.correctOrder?.length
-      ? question.correctOrder.map((itemIdx) => orderItems[itemIdx]).filter((v): v is string => typeof v === "string")
-      : orderItems;
+    if (!isBlank) {
+      item.correctOrderItems = question.correctOrder?.length
+        ? question.correctOrder.map((itemIdx) => orderItems[itemIdx]).filter((v): v is string => typeof v === "string")
+        : orderItems;
+    }
   }
 
   return item;

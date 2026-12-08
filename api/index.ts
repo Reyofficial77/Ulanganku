@@ -1143,7 +1143,7 @@ function submissionState(row: Record<string, any>): "done" | "working" | "discon
 async function results(ctx: Ctx, id: string, userId: string) {
   const exam = await loadExam(id, userId);
   const rows = await q(
-    `SELECT id, student_name, device_id, attempt, ip_masked, status, score, correct, total, pending, answers, grades,
+    `SELECT id, student_name, device_id, attempt, status, score, correct, total, pending, answers, grades,
             started_at, submitted_at, last_activity
      FROM submissions WHERE exam_id = $1
      ORDER BY (status = 'done') DESC, score DESC NULLS LAST, started_at ASC`,
@@ -1166,7 +1166,6 @@ async function results(ctx: Ctx, id: string, userId: string) {
       id: row.id as string,
       studentName: row.student_name as string,
       attempt: Number(row.attempt),
-      ipMasked: (row.ip_masked as string | null) ?? "•••",
       state: submissionState(row),
       score: derived.score,
       correct: derived.correct,

@@ -400,7 +400,7 @@ export type WrongQuestionReview = {
   correctIndices?: number[];
   acceptedAnswers?: string[];
   studentAnswer: AnswerValue | null;
-  studentMatches?: { left: string; answer: string | null; correctAnswer: string }[];
+  studentMatches?: { left: string; answer: string | null; correctAnswer?: string }[];
   studentOrder?: { rank: number | null; text: string }[];
   correctOrderItems?: string[];
   explanation: string;
@@ -423,6 +423,7 @@ export function buildWrongQuestionsReview(
     const res = detail[q.id];
     if (!res || res.status === "correct" || res.status === "pending") continue;
 
+    const isBlank = res.status === "blank";
     const answer = answers[q.id];
     const base: WrongQuestionReview = {
       id: q.id,
@@ -434,19 +435,19 @@ export function buildWrongQuestionsReview(
       image: q.image,
       text: q.text,
       studentAnswer: null,
-      explanation: (q.explanation ?? "").trim(),
+      explanation: isBlank ? "" : (q.explanation ?? "").trim(),
     };
 
     if (q.format === "multiple_choice" || q.format === "true_false") {
       base.options = q.options;
-      base.correctIndex = q.correctIndex;
+      if (!isBlank) base.correctIndex = q.correctIndex;
       base.studentAnswer = typeof answer === "number" ? answer : null;
     } else if (q.format === "multiple_select") {
       base.options = q.options;
-      base.correctIndices = q.correctIndices ?? [];
+      if (!isBlank) base.correctIndices = q.correctIndices ?? [];
       base.studentAnswer = Array.isArray(answer) ? answer : null;
     } else if (["short_answer", "fill_blank", "numeric"].includes(q.format)) {
-      base.acceptedAnswers = q.acceptedAnswers.filter((a) => a.trim());
+      if (!isBlank) base.acceptedAnswers = q.acceptedAnswers.filter((a) => a.trim());
       base.studentAnswer = typeof answer === "string" && answer.trim() ? answer : null;
     } else if (q.format === "essay") {
       base.studentAnswer = typeof answer === "string" && answer.trim() ? answer : null;
@@ -467,7 +468,7 @@ export function buildWrongQuestionsReview(
         return {
           left: pair.left,
           answer: typeof raw === "string" && raw.trim() ? raw : null,
-          correctAnswer: pair.right,
+          ...(isBlank ? {} : { correctAnswer: pair.right }),
         };
       });
     } else if (q.format === "ordering") {
@@ -488,9 +489,11 @@ export function buildWrongQuestionsReview(
         return a.hash.localeCompare(b.hash);
       });
       base.studentOrder = entries.map(({ rank, text }) => ({ rank, text }));
-      base.correctOrderItems = q.correctOrder?.length
-        ? q.correctOrder.map((itemIdx) => orderItems[itemIdx]).filter((v): v is string => typeof v === "string")
-        : orderItems;
+      if (!isBlank) {
+        base.correctOrderItems = q.correctOrder?.length
+          ? q.correctOrder.map((itemIdx) => orderItems[itemIdx]).filter((v): v is string => typeof v === "string")
+          : orderItems;
+      }
     }
 
     items.push(base);
