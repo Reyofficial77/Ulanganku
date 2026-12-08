@@ -530,6 +530,8 @@ a.table-row:hover, .row-with-actions:hover { background: var(--bg); }
 .large-add:hover { border-color: var(--brand); color: var(--brand); }
 .settings-title { margin-bottom: 16px; font-size: 14px; font-weight: 800; }
 .settings-panel .field { margin-bottom: 14px; }
+.settings-subhead { margin: 16px 0 4px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+.settings-subhead + .toggle-row { border-top: 0; }
 .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .toggle-row strong { display: block; font-size: 13.5px; }
 .toggle-row span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--muted); }
@@ -1368,3 +1370,20 @@ select.select {
   padding: 0.14em 0.22em 0;
   text-align: center;
 }
+
+/* ---------- Ulasan soal salah (murid) ---------- */
+.wrong-review-card { margin-top: 16px; gap: 16px; }
+.wrong-review-card .review-item:last-child { margin-bottom: 0; }
+.wrong-review-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.wrong-review-header h2 { font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
+.wrong-review-header p { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.wrong-review-empty-head { display: flex; align-items: center; gap: 12px; }
+.wrong-review-empty-head h2 { font-size: 16px; font-weight: 800; }
+.wrong-review-empty-head p { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.wrong-review-ok-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--ok-soft); color: var(--ok); }
+.review-student-answer { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.review-student-answer small { display: block; margin-bottom: 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.review-student-answer p { font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-ordering-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.review-ordering-row { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; line-height: 1.5; }
+.review-ordering-rank { min-width: 24px; font-weight: 800; color: var(--muted); }

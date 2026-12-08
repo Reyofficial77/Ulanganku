@@ -3,6 +3,7 @@ import { Brand, Icon } from "../components/Icon";
 import JavaneseKeyboard, { hasJavanesePrompt } from "../components/JavaneseKeyboard";
 import MarkdownContent, { FractionText } from "../components/MarkdownContent";
 import { Modal, Spinner } from "../components/ui";
+import WrongQuestionsReview from "../components/WrongQuestionsReview";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
 import { getFormatLabel } from "../lib/questions";
 import { formatClock } from "../lib/format";
@@ -744,6 +745,10 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
   const gradingLock = useRef(false);
   const autoAttempted = useRef(false);
   const result = submission.result;
+  const questionOrder = useMemo(() => {
+    const ordered = exam.shuffle ? seededShuffle(exam.questions, submission.id) : exam.questions;
+    return new Map(ordered.map((q, idx) => [q.id, idx + 1]));
+  }, [exam, submission.id]);
 
   const runAiGrading = useCallback(async () => {
     if (gradingLock.current || !submission.result?.pending) return;
@@ -786,54 +791,59 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
   }, [result?.pending, runAiGrading]);
 
   return (
-    <div className="student-card center">
-      <div className="success-check"><Icon name="check" size={26} /></div>
-      <h1>{t("Jawaban sudah dikumpulkan", "Answers submitted")}</h1>
-      <p>{exam.title}</p>
-      {result && result.pending > 0 ? (
-        <p className="muted">{t("Penilaian jawaban sedang berlangsung. Hasil akan diperbarui setelah pemeriksaan selesai.", "Grading is in progress. Results will update automatically when complete.")}</p>
-      ) : result?.showScore && result.score !== null ? (
-        <div className="score-box">
-          <strong>{new Intl.NumberFormat(prefs.language === "en" ? "en-US" : "id-ID", { maximumFractionDigits: 1 }).format(result.score)}</strong>
-          <span>{result.correct} {t("dari", "of")} {result.total} {t("soal benar", "questions correct")}</span>
-        </div>
-      ) : (
-        <p className="muted">{t("Nilai disembunyikan sesuai pengaturan guru.", "Score is hidden per teacher settings.")}</p>
+    <>
+      <div className="student-card center">
+        <div className="success-check"><Icon name="check" size={26} /></div>
+        <h1>{t("Jawaban sudah dikumpulkan", "Answers submitted")}</h1>
+        <p>{exam.title}</p>
+        {result && result.pending > 0 ? (
+          <p className="muted">{t("Penilaian jawaban sedang berlangsung. Hasil akan diperbarui setelah pemeriksaan selesai.", "Grading is in progress. Results will update automatically when complete.")}</p>
+        ) : result?.showScore && result.score !== null ? (
+          <div className="score-box">
+            <strong>{new Intl.NumberFormat(prefs.language === "en" ? "en-US" : "id-ID", { maximumFractionDigits: 1 }).format(result.score)}</strong>
+            <span>{result.correct} {t("dari", "of")} {result.total} {t("soal benar", "questions correct")}</span>
+          </div>
+        ) : (
+          <p className="muted">{t("Nilai disembunyikan sesuai pengaturan guru.", "Score is hidden per teacher settings.")}</p>
+        )}
+        {result && result.pending > 0 && (
+          <div className="notice" role="status" aria-live="polite">
+            <Icon name={grading ? "sparkle" : "clock"} size={16} />
+            <span>{grading ? t(`Model gemini-5-flash-lite sedang memeriksa ${result.pending} jawaban singkat, isian, dan uraian. Nilai akan diperbarui otomatis.`, `Model gemini-5-flash-lite is grading ${result.pending} short-answer, fill-in, and essay response(s). Scores will update automatically.`) : error || t(`${result.pending} jawaban masih menunggu penilaian AI.`, `${result.pending} answer(s) awaiting AI grading.`)}</span>
+            {!grading && <button className="btn btn-outline btn-sm" type="button" onClick={() => { autoAttempted.current = true; void runAiGrading(); }}>{t("Coba lagi", "Retry")}</button>}
+          </div>
+        )}
+        {submission.canRetake ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              disabled={busy || grading}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await onRetake();
+                } catch (err) {
+                  setError((err as Error).message);
+                  setBusy(false);
+                }
+              }}
+            >
+              <Icon name="refresh" size={16} /> {busy ? t("Menyiapkan...", "Preparing...") : t("Kerjakan lagi", "Retake exam")}
+            </button>
+            <p className="muted">
+              {submission.attemptsLeft === null ? t("Percobaan tidak dibatasi.", "Unlimited attempts.") : `${t("Sisa percobaan:", "Attempts left:")} ${submission.attemptsLeft}.`} {t(`Percobaan ke-${submission.attempt} sudah selesai.`, `Attempt #${submission.attempt} completed.`)}
+            </p>
+            {error && (result?.pending ?? 0) === 0 && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
+          </>
+        ) : (
+          <p className="muted">{t("Kamu boleh menutup halaman ini.", "You may close this page.")}</p>
+        )}
+      </div>
+      {result && result.pending === 0 && result.showWrongQuestions && result.wrongQuestions !== null && (
+        <WrongQuestionsReview items={result.wrongQuestions} questionOrder={questionOrder} />
       )}
-      {result && result.pending > 0 && (
-        <div className="notice" role="status" aria-live="polite">
-          <Icon name={grading ? "sparkle" : "clock"} size={16} />
-          <span>{grading ? t(`Model gemini-5-flash-lite sedang memeriksa ${result.pending} jawaban singkat, isian, dan uraian. Nilai akan diperbarui otomatis.`, `Model gemini-5-flash-lite is grading ${result.pending} short-answer, fill-in, and essay response(s). Scores will update automatically.`) : error || t(`${result.pending} jawaban masih menunggu penilaian AI.`, `${result.pending} answer(s) awaiting AI grading.`)}</span>
-          {!grading && <button className="btn btn-outline btn-sm" type="button" onClick={() => { autoAttempted.current = true; void runAiGrading(); }}>{t("Coba lagi", "Retry")}</button>}
-        </div>
-      )}
-      {submission.canRetake ? (
-        <>
-          <button
-            type="button"
-            className="btn btn-primary btn-lg"
-            disabled={busy || grading}
-            onClick={async () => {
-              setBusy(true);
-              setError(null);
-              try {
-                await onRetake();
-              } catch (err) {
-                setError((err as Error).message);
-                setBusy(false);
-              }
-            }}
-          >
-            <Icon name="refresh" size={16} /> {busy ? t("Menyiapkan...", "Preparing...") : t("Kerjakan lagi", "Retake exam")}
-          </button>
-          <p className="muted">
-            {submission.attemptsLeft === null ? t("Percobaan tidak dibatasi.", "Unlimited attempts.") : `${t("Sisa percobaan:", "Attempts left:")} ${submission.attemptsLeft}.`} {t(`Percobaan ke-${submission.attempt} sudah selesai.`, `Attempt #${submission.attempt} completed.`)}
-          </p>
-          {error && (result?.pending ?? 0) === 0 && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
-        </>
-      ) : (
-        <p className="muted">{t("Kamu boleh menutup halaman ini.", "You may close this page.")}</p>
-      )}
-    </div>
+    </>
   );
 }

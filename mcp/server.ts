@@ -446,7 +446,7 @@ server.resource(
           "- `format` tetap menentukan bentuk jawaban (misal `kind: 'story'`, `format: 'multiple_choice'`).",
           "",
           "## Pengaturan Lanjutan Ulangan & Fitur PRO",
-          "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
+          "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `showWrongQuestions` (murid dapat melihat soal yang salah, jawabannya, dan penjelasan tanpa kunci), `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
           "- Gunakan `upload_image` / `list_images` untuk mengelola gambar `/api/img/<uuid>` (banner ulangan, logo sekolah, atau gambar soal).",
           "- Gunakan `get_pro_settings`, `update_pro_branding`, dan `update_pro_ai_config` untuk memeriksa status PRO serta mengatur branding sekolah & konfigurasi AI PRO.",
           "",
@@ -668,6 +668,7 @@ server.tool(
     instructions: z.string().max(2000).default("").describe("Petunjuk pengerjaan ulangan untuk murid"),
     shuffle: z.boolean().default(false).describe("Acak urutan soal untuk tiap murid"),
     showScore: z.boolean().default(true).describe("Tampilkan nilai akhir ke murid setelah mengumpulkan"),
+    showWrongQuestions: z.boolean().default(false).describe("Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)"),
     allowRetake: z.boolean().default(false).describe("Izinkan murid mengulang ulangan"),
     maxAttempts: z.number().int().min(0).max(99).default(0).describe("Batas percobaan (0 = tanpa batas, atau minimal 2 jika allowRetake aktif)"),
     bannerUrl: z.string().nullable().optional().describe("URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk tanpa banner)"),
@@ -696,6 +697,7 @@ server.tool(
           instructions: args.instructions.trim().slice(0, 2000),
           shuffle: args.shuffle,
           showScore: args.showScore,
+          showWrongQuestions: args.showWrongQuestions,
           allowRetake: args.allowRetake,
           maxAttempts: args.maxAttempts,
           ...(args.bannerUrl !== undefined ? { bannerUrl: args.bannerUrl } : {}),
@@ -760,7 +762,7 @@ server.tool(
 
 server.tool(
   "update_exam",
-  "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
+  "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, lihat soal yang salah, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
   {
     examId: z.string().uuid().describe("UUID ulangan"),
     title: z.string().min(1).max(120).optional(),
@@ -769,6 +771,7 @@ server.tool(
     instructions: z.string().max(2000).optional(),
     shuffle: z.boolean().optional(),
     showScore: z.boolean().optional(),
+    showWrongQuestions: z.boolean().optional().describe("Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)"),
     allowRetake: z.boolean().optional(),
     maxAttempts: z.number().int().min(0).max(99).optional(),
     bannerUrl: z.string().nullable().optional().describe("URL gambar banner ulangan (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)"),
@@ -826,7 +829,7 @@ server.tool(
 
 server.tool(
   "update_exam_settings",
-  "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
+  "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, lihat soal yang salah, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
   {
     examId: z.string().uuid().describe("UUID ulangan"),
     title: z.string().min(1).max(120).optional(),
@@ -835,6 +838,7 @@ server.tool(
     instructions: z.string().max(2000).optional(),
     shuffle: z.boolean().optional(),
     showScore: z.boolean().optional(),
+    showWrongQuestions: z.boolean().optional().describe("Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)"),
     allowRetake: z.boolean().optional(),
     maxAttempts: z.number().int().min(0).max(99).optional().describe("0 = tanpa batas, atau 2–99 jika allowRetake aktif"),
     bannerUrl: z.string().nullable().optional().describe("URL gambar banner (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)"),
@@ -859,6 +863,7 @@ server.tool(
           instructions: data.exam.instructions,
           shuffle: data.exam.shuffle,
           showScore: data.exam.showScore,
+          showWrongQuestions: data.exam.showWrongQuestions,
           allowRetake: data.exam.allowRetake,
           maxAttempts: data.exam.maxAttempts,
           bannerUrl: data.exam.bannerUrl,

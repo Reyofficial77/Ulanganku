@@ -181,7 +181,7 @@ export default function QuestionCard({ question, index, locked, active, canRemov
 
         <AnswerEditor question={question} locked={locked} onChange={onChange} />
         <label className="field question-explanation-field">
-          <span>{t("Penjelasan jawaban", "Answer explanation")} <small>({t("opsional, hanya untuk guru", "optional, teacher only")})</small></span>
+          <span>{t("Penjelasan jawaban", "Answer explanation")} <small>({t("opsional, tampil ke murid jika opsi lihat soal salah aktif", "optional, shown to students if wrong-question review is enabled")})</small></span>
           <textarea className="question-input" rows={2} maxLength={2000} placeholder={t("Mengapa jawaban tersebut benar?", "Why is this answer correct?")} readOnly={locked} value={question.explanation ?? ""} onChange={(event) => set({ explanation: event.target.value })} />
         </label>
       </div>

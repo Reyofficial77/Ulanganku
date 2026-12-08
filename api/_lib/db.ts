@@ -144,6 +144,7 @@ const SCHEMA = [
   )`,
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS banner_url TEXT`,
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS instructions TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE exams ADD COLUMN IF NOT EXISTS show_wrong_questions BOOLEAN NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS templates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
@@ -232,7 +233,7 @@ const SCHEMA = [
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {

@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { HttpError } from "./http.js";
 
 export type Format = "multiple_choice" | "multiple_select" | "true_false" | "short_answer" | "fill_blank" | "essay" | "matching" | "ordering" | "numeric";
@@ -339,6 +339,105 @@ export function gradeSubmission(questions: Question[], answers: Answers, grades:
   return { earned, max, score, correct, total: questions.length, pending, detail };
 }
 
+export type WrongQuestionReview = {
+  id: string;
+  number: number;
+  kind: Kind;
+  format: Format;
+  status: "wrong" | "blank" | "partial";
+  story: string;
+  image: string | null;
+  text: string;
+  options?: string[];
+  studentAnswer: AnswerValue | null;
+  studentMatches?: { left: string; answer: string | null }[];
+  studentOrder?: { rank: number | null; text: string }[];
+  explanation: string;
+};
+
+/**
+ * Bangun daftar ulasan soal yang salah/belum tepat untuk murid setelah selesai.
+ * Kunci jawaban (correctIndex, correctIndices, acceptedAnswers, matchPairs[].right,
+ * correctOrder, dan rubric) tidak pernah disertakan.
+ */
+export function buildWrongQuestionsReview(
+  questions: Question[],
+  answers: Answers,
+  detail: Record<string, QuestionResult>,
+): WrongQuestionReview[] {
+  const items: WrongQuestionReview[] = [];
+
+  for (let idx = 0; idx < questions.length; idx += 1) {
+    const q = questions[idx];
+    const res = detail[q.id];
+    if (!res || res.status === "correct" || res.status === "pending") continue;
+
+    const answer = answers[q.id];
+    const base: WrongQuestionReview = {
+      id: q.id,
+      number: idx + 1,
+      kind: q.kind,
+      format: q.format,
+      status: res.status,
+      story: q.story,
+      image: q.image,
+      text: q.text,
+      studentAnswer: null,
+      explanation: (q.explanation ?? "").trim(),
+    };
+
+    if (q.format === "multiple_choice" || q.format === "true_false") {
+      base.options = q.options;
+      base.studentAnswer = typeof answer === "number" ? answer : null;
+    } else if (q.format === "multiple_select") {
+      base.options = q.options;
+      base.studentAnswer = Array.isArray(answer) ? answer : null;
+    } else if (["short_answer", "fill_blank", "numeric", "essay"].includes(q.format)) {
+      base.studentAnswer = typeof answer === "string" && answer.trim() ? answer : null;
+    } else if (q.format === "matching") {
+      let selected: Record<string, unknown> = {};
+      if (typeof answer === "string") {
+        try {
+          const parsed = JSON.parse(answer);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            selected = parsed as Record<string, unknown>;
+          }
+        } catch {
+          selected = {};
+        }
+      }
+      base.studentMatches = (q.matchPairs ?? []).map((pair) => {
+        const raw = Object.hasOwn(selected, pair.left) ? selected[pair.left] : null;
+        return {
+          left: pair.left,
+          answer: typeof raw === "string" && raw.trim() ? raw : null,
+        };
+      });
+    } else if (q.format === "ordering") {
+      const ranks = Array.isArray(answer) ? answer : [];
+      const entries = (q.orderItems ?? []).map((text, itemIndex) => {
+        const rawRank = typeof ranks[itemIndex] === "number" ? ranks[itemIndex] : -1;
+        return {
+          text,
+          rank: rawRank >= 0 ? rawRank + 1 : null,
+          hash: createHash("sha256").update(`${q.id}:${itemIndex}`).digest("hex"),
+        };
+      });
+      entries.sort((a, b) => {
+        if (a.rank !== null && b.rank !== null) return a.rank - b.rank;
+        if (a.rank !== null) return -1;
+        if (b.rank !== null) return 1;
+        return a.hash.localeCompare(b.hash);
+      });
+      base.studentOrder = entries.map(({ rank, text }) => ({ rank, text }));
+    }
+
+    items.push(base);
+  }
+
+  return items;
+}
+
 /* ------------------------------ Mapper ----------------------------- */
 
 export const num = (value: unknown): number | null =>
@@ -353,6 +452,7 @@ export function toExam(row: Record<string, any>) {
     instructions: String(row.instructions ?? ""),
     shuffle: Boolean(row.shuffle),
     showScore: Boolean(row.show_score),
+    showWrongQuestions: Boolean(row.show_wrong_questions),
     allowRetake: Boolean(row.allow_retake),
     maxAttempts: Number(row.max_attempts ?? 0),
     status: row.status as "draft" | "published" | "closed",

@@ -24,6 +24,7 @@ import type { SessionUser } from "./_lib/session.js";
 import { createTemplate, deleteTemplate, duplicateTemplate, getTemplateBySlug, listTemplates, updateTemplate, useTemplate } from "./_lib/templates.js";
 import {
   SUMMARY_SQL,
+  buildWrongQuestionsReview,
   gradeSubmission,
   hydrateQuestions,
   num,
@@ -992,6 +993,7 @@ async function createExam(ctx: Ctx, userId: string) {
   }
   const shuffle = typeof body.shuffle === "boolean" ? body.shuffle : false;
   const showScore = typeof body.showScore === "boolean" ? body.showScore : true;
+  const showWrongQuestions = typeof body.showWrongQuestions === "boolean" ? body.showWrongQuestions : false;
   const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : false;
   const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 0;
   if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
@@ -1031,9 +1033,9 @@ async function createExam(ctx: Ctx, userId: string) {
   }
 
   const rows = await q(
-    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, banner_url, questions)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING *`,
-    [userId, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
+    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, show_wrong_questions, allow_retake, max_attempts, banner_url, questions)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING *`,
+    [userId, title, className, durationMin, instructions, shuffle, showScore, showWrongQuestions, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
   );
   return json(ctx.res, 201, { exam: { ...toExam(rows[0]), participants: 0 } });
 }
@@ -1066,6 +1068,7 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
   }
   const shuffle = typeof body.shuffle === "boolean" ? body.shuffle : current.shuffle;
   const showScore = typeof body.showScore === "boolean" ? body.showScore : current.showScore;
+  const showWrongQuestions = typeof body.showWrongQuestions === "boolean" ? body.showWrongQuestions : current.showWrongQuestions;
   const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : current.allowRetake;
   const maxAttempts = Number(body.maxAttempts ?? current.maxAttempts);
   if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
@@ -1097,8 +1100,8 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
 
   await q(
     `UPDATE exams SET title = $1, class_name = $2, duration_min = $3, shuffle = $4, show_score = $5,
-       allow_retake = $6, max_attempts = $7, questions = $8::jsonb, banner_url = $11, instructions = $12, updated_at = now() WHERE id = $9 AND owner_id = $10`,
-    [title, className, durationMin, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions), id, userId, bannerUrl, instructions],
+       allow_retake = $6, max_attempts = $7, questions = $8::jsonb, banner_url = $11, instructions = $12, show_wrong_questions = $13, updated_at = now() WHERE id = $9 AND owner_id = $10`,
+    [title, className, durationMin, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions), id, userId, bannerUrl, instructions, showWrongQuestions],
   );
   return json(ctx.res, 200, { exam: await loadExam(id, userId) });
 }
@@ -1372,6 +1375,7 @@ function publicExam(row: Record<string, any>) {
     instructions: exam.instructions,
     shuffle: exam.shuffle,
     showScore: exam.showScore,
+    showWrongQuestions: exam.showWrongQuestions,
     allowRetake: exam.allowRetake,
     maxAttempts: exam.maxAttempts,
     status: exam.status,
@@ -1430,14 +1434,20 @@ function submissionPayload(row: Record<string, any>, exam: Record<string, any>) 
   const done = row.status === "done";
   const max = Number(exam.max_attempts ?? 0);
   const showScore = Boolean(exam.show_score);
+  const showWrongQuestions = Boolean(exam.show_wrong_questions);
   const answers = (row.answers ?? {}) as Answers;
+  const questions = done ? hydrateQuestions(exam.questions) : [];
   // Hitung status dari soal dan nilai tersimpan saat payload dibuat, bukan hanya kolom
   // pending lama. Ini juga mengaktifkan penilaian Gemma untuk submission yang dibuat
   // sebelum fitur penilaian otomatis dipasang.
   const derived = done
-    ? gradeSubmission(hydrateQuestions(exam.questions), answers, (row.grades ?? {}) as Record<string, number>)
+    ? gradeSubmission(questions, answers, (row.grades ?? {}) as Record<string, number>)
     : null;
   const pending = derived?.pending ?? 0;
+  const wrongQuestions =
+    done && showWrongQuestions && pending === 0 && derived
+      ? buildWrongQuestionsReview(questions, answers, derived.detail)
+      : null;
   return {
     id: row.id as string,
     status: row.status as "working" | "done",
@@ -1449,10 +1459,12 @@ function submissionPayload(row: Record<string, any>, exam: Record<string, any>) 
     result: done
       ? {
           showScore,
+          showWrongQuestions,
           score: showScore && pending === 0 ? derived?.score ?? num(row.score) : null,
           correct: showScore && pending === 0 ? derived?.correct ?? Number(row.correct) : null,
           total: derived?.total ?? Number(row.total),
           pending,
+          wrongQuestions,
         }
       : null,
   };

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import { Brand, Icon } from "../components/Icon";
 import MarkdownContent from "../components/MarkdownContent";
 import { Modal, Spinner } from "../components/ui";
+import WrongQuestionsReview from "../components/WrongQuestionsReview";
 import {
   api,
   ApiError,
@@ -11,6 +12,7 @@ import {
   type ProBranding,
   type PublicExam as PublicExamData,
   type Question,
+  type WrongQuestionReview,
 } from "../lib/api";
 import { formatClock } from "../lib/format";
 import { useTitle } from "../lib/hooks";
@@ -35,6 +37,7 @@ function toPublicExam(exam: Exam, branding: { active: boolean; branding: ProBran
     instructions: exam.instructions,
     shuffle: exam.shuffle,
     showScore: exam.showScore,
+    showWrongQuestions: exam.showWrongQuestions,
     allowRetake: exam.allowRetake,
     maxAttempts: exam.maxAttempts,
     status: exam.status,
@@ -99,29 +102,106 @@ function isObjectiveCorrect(question: Question, answer: AnswerValue): boolean {
   return false;
 }
 
+function buildPreviewWrongQuestion(
+  question: Question,
+  index: number,
+  answer: AnswerValue | undefined,
+  status: "wrong" | "blank",
+): WrongQuestionReview {
+  const item: WrongQuestionReview = {
+    id: question.id,
+    number: index + 1,
+    kind: question.kind,
+    format: question.format,
+    status,
+    story: question.story,
+    image: question.image,
+    text: question.text,
+    studentAnswer: null,
+    explanation: (question.explanation ?? "").trim(),
+  };
+
+  if (question.format === "multiple_choice" || question.format === "true_false") {
+    item.options = question.options;
+    item.studentAnswer = typeof answer === "number" ? answer : null;
+  } else if (question.format === "multiple_select") {
+    item.options = question.options;
+    item.studentAnswer = Array.isArray(answer) ? answer : null;
+  } else if (question.format === "matching") {
+    let selected: Record<string, unknown> = {};
+    if (typeof answer === "string") {
+      try {
+        const parsed = JSON.parse(answer);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          selected = parsed as Record<string, unknown>;
+        }
+      } catch {
+        selected = {};
+      }
+    }
+    item.studentMatches = (question.matchPairs ?? []).map((pair) => {
+      const raw = Object.prototype.hasOwnProperty.call(selected, pair.left) ? selected[pair.left] : null;
+      return {
+        left: pair.left,
+        answer: typeof raw === "string" && raw.trim() ? raw : null,
+      };
+    });
+  } else if (question.format === "ordering") {
+    const ranks = Array.isArray(answer) ? answer : [];
+    const shuffled = seededShuffle(
+      (question.orderItems ?? []).map((text, itemIndex) => {
+        const rawRank = typeof ranks[itemIndex] === "number" ? ranks[itemIndex] : -1;
+        return {
+          text,
+          rank: rawRank >= 0 ? rawRank + 1 : null,
+        };
+      }),
+      question.id,
+    );
+    shuffled.sort((a, b) => {
+      if (a.rank !== null && b.rank !== null) return a.rank - b.rank;
+      if (a.rank !== null) return -1;
+      if (b.rank !== null) return 1;
+      return 0;
+    });
+    item.studentOrder = shuffled;
+  }
+
+  return item;
+}
+
 function gradePreview(questions: Question[], answers: Answers) {
   let earned = 0;
   let max = 0;
   let correct = 0;
   let pendingAi = 0;
   let answered = 0;
+  const wrongQuestions: WrongQuestionReview[] = [];
   const openFormats = new Set(["short_answer", "fill_blank", "numeric", "essay"]);
 
-  for (const question of questions) {
+  for (let index = 0; index < questions.length; index += 1) {
+    const question = questions[index];
     max += question.points;
     const answer = answers[question.id];
     const hasAnswer = answer !== undefined && !(typeof answer === "string" && !answer.trim());
-    if (!hasAnswer) continue;
+    if (!hasAnswer) {
+      if (!openFormats.has(question.format)) {
+        wrongQuestions.push(buildPreviewWrongQuestion(question, index, answer, "blank"));
+      }
+      continue;
+    }
     answered += 1;
     if (openFormats.has(question.format)) {
       pendingAi += 1;
     } else if (isObjectiveCorrect(question, answer)) {
       earned += question.points;
       correct += 1;
+    } else {
+      wrongQuestions.push(buildPreviewWrongQuestion(question, index, answer, "wrong"));
     }
   }
   const score = max === 0 ? 0 : Math.round((earned / max) * 1000) / 10;
-  return { earned, max, score, correct, pendingAi, answered, total: questions.length };
+  return { earned, max, score, correct, pendingAi, answered, total: questions.length, wrongQuestions };
 }
 
 export default function ExamPreview({ id }: { id: string }) {
@@ -235,6 +315,11 @@ export default function ExamPreview({ id }: { id: string }) {
     if (!publicExam) return [];
     return publicExam.shuffle ? seededShuffle(publicExam.questions, `${id}-preview-${attemptSeed}`) : publicExam.questions;
   }, [publicExam, id, attemptSeed]);
+
+  const questionOrder = useMemo(
+    () => new Map(questions.map((q, idx) => [q.id, idx + 1])),
+    [questions],
+  );
 
   if (phase === "notfound") {
     return (
@@ -379,40 +464,56 @@ export default function ExamPreview({ id }: { id: string }) {
         )}
 
         {phase === "result" && publicExam && previewResult && (
-          <div className="student-card center">
-            <div className="success-check"><Icon name="check" size={26} /></div>
-            <h1>{t("Simulasi pengumpulan selesai", "Simulated submission complete")}</h1>
-            <p>{publicExam.title} · {studentName}</p>
-            {publicExam.showScore ? (
-              <div className="score-box">
-                <strong>{new Intl.NumberFormat(prefs.language === "en" ? "en-US" : "id-ID", { maximumFractionDigits: 1 }).format(previewResult.score)}</strong>
-                <span>
-                  {previewResult.correct} {t("dari", "of")} {previewResult.total} {t("soal objektif benar", "objective questions correct")}
-                </span>
+          <>
+            <div className="student-card center">
+              <div className="success-check"><Icon name="check" size={26} /></div>
+              <h1>{t("Simulasi pengumpulan selesai", "Simulated submission complete")}</h1>
+              <p>{publicExam.title} · {studentName}</p>
+              {publicExam.showScore ? (
+                <div className="score-box">
+                  <strong>{new Intl.NumberFormat(prefs.language === "en" ? "en-US" : "id-ID", { maximumFractionDigits: 1 }).format(previewResult.score)}</strong>
+                  <span>
+                    {previewResult.correct} {t("dari", "of")} {previewResult.total} {t("soal objektif benar", "objective questions correct")}
+                  </span>
+                </div>
+              ) : (
+                <p className="muted">{t("Nilai disembunyikan sesuai pengaturan guru.", "Score is hidden per teacher settings.")}</p>
+              )}
+              {previewResult.pendingAi > 0 && (
+                <div className="notice" role="status">
+                  <Icon name="sparkle" size={16} />
+                  <span>
+                    {t(
+                      `${previewResult.pendingAi} jawaban isian/uraian dijawab. Pada ujian asli, soal tersebut akan dinilai otomatis oleh AI (gemini-5-flash-lite).`,
+                      `${previewResult.pendingAi} short/essay answer(s) provided. In a real exam, these are auto-graded by AI (gemini-5-flash-lite).`,
+                    )}
+                  </span>
+                </div>
+              )}
+              <div className="preview-banner-actions" style={{ justifyContent: "center" }}>
+                <button type="button" className="btn btn-outline btn-lg" onClick={resetPreview}>
+                  <Icon name="refresh" size={16} /> {t("Coba lagi", "Try again")}
+                </button>
+                <Link to={`/dashboard/ulangan/${id}`} className="btn btn-primary btn-lg">
+                  {t("Kembali ke Editor", "Back to Editor")}
+                </Link>
               </div>
-            ) : (
-              <p className="muted">{t("Nilai disembunyikan sesuai pengaturan guru.", "Score is hidden per teacher settings.")}</p>
-            )}
-            {previewResult.pendingAi > 0 && (
-              <div className="notice" role="status">
-                <Icon name="sparkle" size={16} />
-                <span>
-                  {t(
-                    `${previewResult.pendingAi} jawaban isian/uraian dijawab. Pada ujian asli, soal tersebut akan dinilai otomatis oleh AI (gemini-5-flash-lite).`,
-                    `${previewResult.pendingAi} short/essay answer(s) provided. In a real exam, these are auto-graded by AI (gemini-5-flash-lite).`,
-                  )}
-                </span>
-              </div>
-            )}
-            <div className="preview-banner-actions" style={{ justifyContent: "center" }}>
-              <button type="button" className="btn btn-outline btn-lg" onClick={resetPreview}>
-                <Icon name="refresh" size={16} /> {t("Coba lagi", "Try again")}
-              </button>
-              <Link to={`/dashboard/ulangan/${id}`} className="btn btn-primary btn-lg">
-                {t("Kembali ke Editor", "Back to Editor")}
-              </Link>
             </div>
-          </div>
+            {publicExam.showWrongQuestions && (
+              <WrongQuestionsReview
+                items={previewResult.wrongQuestions}
+                questionOrder={questionOrder}
+                note={
+                  previewResult.pendingAi > 0
+                    ? t(
+                        "Soal isian/uraian yang salah juga akan tampil di sini setelah dinilai AI pada ujian asli.",
+                        "Wrong short-answer/essay questions will also appear here after AI grading in a real exam.",
+                      )
+                    : undefined
+                }
+              />
+            )}
+          </>
         )}
       </main>
     </div>

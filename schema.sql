@@ -99,6 +99,7 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS banner_url TEXT;
 
 -- Upgrade: petunjuk pengerjaan, template guru, dan job generasi AI berbasis batch.
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS instructions TEXT NOT NULL DEFAULT '';
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS show_wrong_questions BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS templates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

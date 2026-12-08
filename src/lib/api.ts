@@ -51,6 +51,7 @@ export type Exam = {
   instructions: string;
   shuffle: boolean;
   showScore: boolean;
+  showWrongQuestions: boolean;
   allowRetake: boolean;
   maxAttempts: number;
   status: ExamStatus;
@@ -157,12 +158,29 @@ export type PublicExam = {
   instructions: string;
   shuffle: boolean;
   showScore: boolean;
+  showWrongQuestions: boolean;
   allowRetake: boolean;
   maxAttempts: number;
   status: ExamStatus;
   brand: { accent: string | null; name: string | null; logo: string | null } | null;
   banner: string | null;
   questions: PublicQuestion[];
+};
+
+export type WrongQuestionReview = {
+  id: string;
+  number: number;
+  kind: Kind;
+  format: Format;
+  status: "wrong" | "blank" | "partial";
+  story: string;
+  image: string | null;
+  text: string;
+  options?: string[];
+  studentAnswer: AnswerValue | null;
+  studentMatches?: { left: string; answer: string | null }[];
+  studentOrder?: { rank: number | null; text: string }[];
+  explanation: string;
 };
 
 export type PublicSubmission = {
@@ -173,7 +191,15 @@ export type PublicSubmission = {
   answers: Answers;
   canRetake: boolean;
   attemptsLeft: number | null;
-  result: { showScore: boolean; score: number | null; correct: number | null; total: number; pending: number } | null;
+  result: {
+    showScore: boolean;
+    showWrongQuestions: boolean;
+    score: number | null;
+    correct: number | null;
+    total: number;
+    pending: number;
+    wrongQuestions: WrongQuestionReview[] | null;
+  } | null;
 };
 
 export type QuestionResult = {

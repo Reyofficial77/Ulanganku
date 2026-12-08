@@ -399,6 +399,11 @@ const REMOTE_TOOLS = [
         instructions: { type: "string", maxLength: 2000, default: "" },
         shuffle: { type: "boolean", default: false },
         showScore: { type: "boolean", default: true },
+        showWrongQuestions: {
+          type: "boolean",
+          default: false,
+          description: "Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)",
+        },
         allowRetake: { type: "boolean", default: false },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99, default: 0, description: "Batas percobaan (0 = tanpa batas, atau minimal 2 jika allowRetake aktif)" },
         bannerUrl: { type: ["string", "null"], description: "URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk tanpa banner)" },
@@ -423,7 +428,7 @@ const REMOTE_TOOLS = [
   },
   {
     name: "update_exam",
-    description: "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
+    description: "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, lihat soal yang salah, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
     inputSchema: {
       type: "object",
       properties: {
@@ -434,6 +439,10 @@ const REMOTE_TOOLS = [
         instructions: { type: "string", maxLength: 2000 },
         shuffle: { type: "boolean" },
         showScore: { type: "boolean" },
+        showWrongQuestions: {
+          type: "boolean",
+          description: "Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)",
+        },
         allowRetake: { type: "boolean" },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99 },
         bannerUrl: { type: ["string", "null"], description: "URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk menghapus banner)" },
@@ -445,7 +454,7 @@ const REMOTE_TOOLS = [
   },
   {
     name: "update_exam_settings",
-    description: "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
+    description: "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, lihat soal yang salah, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
     inputSchema: {
       type: "object",
       properties: {
@@ -456,6 +465,10 @@ const REMOTE_TOOLS = [
         instructions: { type: "string", maxLength: 2000 },
         shuffle: { type: "boolean" },
         showScore: { type: "boolean" },
+        showWrongQuestions: {
+          type: "boolean",
+          description: "Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)",
+        },
         allowRetake: { type: "boolean" },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99, description: "0 = tanpa batas, atau 2–99 jika allowRetake aktif" },
         bannerUrl: { type: ["string", "null"], description: "URL gambar banner (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)" },
@@ -591,7 +604,7 @@ const QUESTION_SCHEMA_DOC = [
   "- `format` tetap menentukan bentuk jawaban (misal `kind: 'story'`, `format: 'multiple_choice'`).",
   "",
   "## Pengaturan Lanjutan Ulangan & Fitur PRO",
-  "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
+  "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `showWrongQuestions` (murid dapat melihat soal yang salah, jawabannya, dan penjelasan tanpa kunci), `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
   "- Gunakan `upload_image` / `list_images` untuk mengelola gambar `/api/img/<uuid>` (banner ulangan, logo sekolah, atau gambar soal).",
   "- Gunakan `get_pro_settings`, `update_pro_branding`, dan `update_pro_ai_config` untuk memeriksa status PRO serta mengatur branding sekolah & konfigurasi AI PRO.",
   "",
@@ -689,6 +702,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     }
     const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : false;
     const showScore = typeof args.showScore === "boolean" ? args.showScore : true;
+    const showWrongQuestions = typeof args.showWrongQuestions === "boolean" ? args.showWrongQuestions : false;
     const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : false;
     const maxAttempts = args.maxAttempts !== undefined ? Number(args.maxAttempts) : 0;
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
@@ -729,9 +743,9 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     }
 
     const rows = await q(
-      `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, allow_retake, max_attempts, banner_url, questions)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING *`,
-      [user.id, title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
+      `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, show_wrong_questions, allow_retake, max_attempts, banner_url, questions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING *`,
+      [user.id, title, className, durationMin, instructions, shuffle, showScore, showWrongQuestions, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
     );
     const exam = { ...toExam(rows[0]), participants: 0 };
     return {
@@ -790,6 +804,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     }
     const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : current.shuffle;
     const showScore = typeof args.showScore === "boolean" ? args.showScore : current.showScore;
+    const showWrongQuestions = typeof args.showWrongQuestions === "boolean" ? args.showWrongQuestions : current.showWrongQuestions;
     const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : current.allowRetake;
     const maxAttempts = Number(args.maxAttempts ?? current.maxAttempts);
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
@@ -843,9 +858,9 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
       `UPDATE exams
        SET title = $1, class_name = $2, duration_min = $3, instructions = $4,
            shuffle = $5, show_score = $6, allow_retake = $7, max_attempts = $8,
-           banner_url = $9, questions = $10::jsonb, updated_at = now()
+           banner_url = $9, questions = $10::jsonb, show_wrong_questions = $13, updated_at = now()
        WHERE id = $11 AND owner_id = $12`,
-      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(nextQuestions), examId, user.id],
+      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, JSON.stringify(nextQuestions), examId, user.id, showWrongQuestions],
     );
     const updated = await loadOwnedExam(examId, user.id);
     return {
@@ -868,6 +883,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     }
     const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : current.shuffle;
     const showScore = typeof args.showScore === "boolean" ? args.showScore : current.showScore;
+    const showWrongQuestions = typeof args.showWrongQuestions === "boolean" ? args.showWrongQuestions : current.showWrongQuestions;
     const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : current.allowRetake;
     const maxAttempts = Number(args.maxAttempts ?? current.maxAttempts);
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
@@ -891,9 +907,9 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
       `UPDATE exams
        SET title = $1, class_name = $2, duration_min = $3, instructions = $4,
            shuffle = $5, show_score = $6, allow_retake = $7, max_attempts = $8,
-           banner_url = $9, updated_at = now()
+           banner_url = $9, show_wrong_questions = $12, updated_at = now()
        WHERE id = $10 AND owner_id = $11`,
-      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, examId, user.id],
+      [title, className, durationMin, instructions, shuffle, showScore, allowRetake, maxAttempts, bannerUrl, examId, user.id, showWrongQuestions],
     );
     const updated = await loadOwnedExam(examId, user.id);
     return {
@@ -906,6 +922,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
         instructions: updated.instructions,
         shuffle: updated.shuffle,
         showScore: updated.showScore,
+        showWrongQuestions: updated.showWrongQuestions,
         allowRetake: updated.allowRetake,
         maxAttempts: updated.maxAttempts,
         bannerUrl: updated.bannerUrl,
@@ -1061,7 +1078,7 @@ async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string)
           capabilities: { tools: {}, resources: {} },
           serverInfo: { name: "ulanganku-mcp", version: "1.3.0" },
           instructions:
-            "Gunakan tool Ulanganku untuk membuat dan mengelola soal ulangan serta pengaturan lanjutannya (dapat mengulang, batas percobaan, acak soal, tampilkan nilai, dan banner/branding khusus akun PRO) langsung di dashboard akun Google pengguna. Untuk soal pilihan ganda, selalu sebarkan correctIndex secara merata ke A/B/C/D dan jangan menyebut huruf opsi di explanation. Baca resource `ulanganku://question-schema` untuk referensi lengkap.",
+            "Gunakan tool Ulanganku untuk membuat dan mengelola soal ulangan serta pengaturan lanjutannya (dapat mengulang, batas percobaan, acak soal, tampilkan nilai, lihat soal yang salah, dan banner/branding khusus akun PRO) langsung di dashboard akun Google pengguna. Untuk soal pilihan ganda, selalu sebarkan correctIndex secara merata ke A/B/C/D dan jangan menyebut huruf opsi di explanation. Baca resource `ulanganku://question-schema` untuk referensi lengkap.",
         },
       };
     }

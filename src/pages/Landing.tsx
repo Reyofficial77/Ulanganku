@@ -624,7 +624,7 @@ export default function Landing() {
 
               <ul className="l-mcp-caps">
                 <li><Icon name="check" size={16} /> <span>{t("Susun 9 format soal + soal cerita tabel Markdown dengan kunci jawaban A/B/C/D seimbang.", "Draft 9 question types and Markdown table passages with balanced A/B/C/D keys.")}</span></li>
-                <li><Icon name="check" size={16} /> <span>{t("Edit pengaturan lanjutan: boleh mengulang, batas percobaan, acak soal, tampilkan nilai, dan banner (PRO).", "Edit advanced settings: retakes, attempt limits, shuffle, score visibility, and banners (PRO).")}</span></li>
+                <li><Icon name="check" size={16} /> <span>{t("Edit pengaturan lanjutan: boleh mengulang, batas percobaan, acak soal, tampilkan nilai, lihat soal salah, dan banner (PRO).", "Edit advanced settings: retakes, attempt limits, shuffle, score visibility, wrong-question review, and banners (PRO).")}</span></li>
                 <li><Icon name="check" size={16} /> <span>{t("Berjalan di ChatGPT & Claude (Web, Desktop, Mobile App), Antigravity, Cursor, Claude Code, dan Gemini CLI.", "Works in ChatGPT & Claude (Web, Desktop, Mobile App), Antigravity, Cursor, Claude Code, and Gemini CLI.")}</span></li>
               </ul>
             </div>
