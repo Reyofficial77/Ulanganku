@@ -13,6 +13,13 @@ export const PRO_GEMINI_MODELS = [
   { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", description: "Model default untuk chat, penalaran, dan penilaian" },
 ];
 export const DOCUMENT_READER_MODELS = Array.from(new Set([GEMINI_MODEL, ...PRO_GEMINI_MODELS.map((model) => model.id)]));
+export const FALLBACK_GEMINI_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-4-argon",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+];
 
 export type GeminiModelChoice = { id: string; label: string; description: string };
 export type GeminiModelGroup = { id: string; label: string; description: string; models: GeminiModelChoice[] };
@@ -133,6 +140,7 @@ export async function geminiGenerateContent(
   maxTokens: number,
   timeoutMs = 27_000,
   retryOn503 = true,
+  suppressFinalErrorLog = false,
 ): Promise<string> {
   const apiKey = requireApiKey();
   const safeTimeout = Number.isFinite(timeoutMs) ? Math.min(27_000, Math.max(4_000, Number(timeoutMs))) : 27_000;
@@ -155,7 +163,12 @@ export async function geminiGenerateContent(
       const result = await response.json().catch(() => null);
       if (!response.ok) {
         const detail = readGeminiError(result);
-        console.error("Gemini API error:", { status: response.status, model, attempt, message: detail });
+        const willRetry = response.status === 503 && attempt < maxAttempts;
+        if (willRetry || suppressFinalErrorLog) {
+          console.warn("Gemini API transient error:", { status: response.status, model, attempt, willRetry, message: detail });
+        } else {
+          console.error("Gemini API error:", { status: response.status, model, attempt, message: detail });
+        }
         const normalized = detail.toLowerCase();
         if (response.status === 401 || /api key not valid|invalid api key|api_key_invalid|authentication failed/.test(normalized) || (response.status === 403 && /api key|authentication|permission/i.test(detail))) {
           throw new HttpError(502, "Gemini API key tidak valid atau tidak memiliki izin. Periksa GEMINI_API_KEY dari Google AI Studio di Vercel.");
@@ -166,7 +179,7 @@ export async function geminiGenerateContent(
         if (response.status === 429 || /quota|rate.?limit|resource_exhausted/.test(normalized)) {
           throw new HttpError(502, "Kuota atau batas permintaan Gemini API tercapai. Periksa penggunaan dan limit Google AI Studio.");
         }
-        if (response.status === 503 && attempt < maxAttempts) {
+        if (willRetry) {
           await new Promise((resolve) => setTimeout(resolve, 450));
           continue;
         }
@@ -185,13 +198,76 @@ export async function geminiGenerateContent(
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (controller.signal.aborted) throw new HttpError(504, `AI [${model}] memerlukan waktu terlalu lama. Coba lagi dengan permintaan atau lampiran yang lebih kecil.`);
-      console.error("Gemini API request failed:", error);
+      if (suppressFinalErrorLog) console.warn("Gemini API request failed (will fallback):", error);
+      else console.error("Gemini API request failed:", error);
       throw new HttpError(502, "Tidak dapat menghubungi Google AI Studio. Periksa koneksi dan konfigurasi Gemini API.");
     } finally {
       clearTimeout(timer);
     }
   }
   throw new HttpError(503, `Google AI Studio menolak permintaan [${model}] (HTTP 503).`);
+}
+
+function isFallbackEligibleError(error: unknown): boolean {
+  if (!(error instanceof HttpError)) return false;
+  if (/API key tidak valid|tidak memiliki izin/i.test(error.message)) return false;
+  return (
+    error.status === 503 ||
+    error.status === 504 ||
+    /tidak ditemukan|tidak tersedia|Kuota atau batas permintaan|HTTP 503|HTTP 500|HTTP 502|HTTP 429|tidak menghasilkan teks|tidak mengembalikan teks|Tidak dapat menghubungi Google AI Studio/i.test(error.message)
+  );
+}
+
+/** Jalankan generateContent dengan fallback otomatis ke model Gemini sehat lain saat 503/timeout. */
+export async function geminiGenerateWithFallback(
+  model: string,
+  contents: GeminiContent[],
+  system: string,
+  maxTokens: number,
+  opts: { budgetMs?: number; candidates?: string[] } = {},
+): Promise<{ text: string; model: string }> {
+  const pool = opts.candidates?.length
+    ? opts.candidates
+    : [GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS];
+  const ordered = Array.from(new Set([model, ...pool].filter(Boolean)));
+  const deadline = Date.now() + (opts.budgetMs ?? 25_000);
+  let lastError: unknown = null;
+  let loggedFinalError = false;
+
+  for (let index = 0; index < ordered.length; index += 1) {
+    const candidate = ordered[index];
+    const remaining = deadline - Date.now();
+    if (remaining < 3_500) break;
+    const hasMore = index < ordered.length - 1 && remaining > 7_500;
+    const perCallTimeout = index === 0
+      ? Math.min(hasMore ? 18_000 : 25_000, remaining)
+      : Math.min(14_000, remaining);
+    try {
+      const text = await geminiGenerateContent(
+        candidate,
+        contents,
+        system,
+        maxTokens,
+        perCallTimeout,
+        index === 0,
+        hasMore,
+      );
+      return { text, model: candidate };
+    } catch (error) {
+      lastError = error;
+      if (!hasMore) loggedFinalError = true;
+      if (!isFallbackEligibleError(error)) {
+        if (hasMore) console.error("Gemini API non-retriable error:", error);
+        throw error;
+      }
+      if (!hasMore) break;
+    }
+  }
+
+  if (!loggedFinalError && lastError) {
+    console.error("Gemini API all fallback models failed:", lastError);
+  }
+  throw lastError ?? new HttpError(503, "Layanan AI sedang sibuk. Coba lagi sebentar.");
 }
 
 export async function geminiText(
@@ -211,10 +287,30 @@ export async function geminiText(
   );
 }
 
+export async function geminiTextWithFallback(
+  system: string,
+  input: string,
+  maxTokens: number,
+  opts: { json?: boolean; model?: string; budgetMs?: number; candidates?: string[] } = {},
+): Promise<{ text: string; model: string }> {
+  const instruction = opts.json ? `${system}\n\nKeluaran harus berupa satu objek JSON valid saja, tanpa markdown atau teks di luar JSON.` : system;
+  return geminiGenerateWithFallback(
+    opts.model || GEMINI_MODEL,
+    [{ role: "user", parts: [{ text: input }] }],
+    instruction,
+    maxTokens,
+    { budgetMs: opts.budgetMs, candidates: opts.candidates },
+  );
+}
+
 export async function geminiVisionText(system: string, input: string, images: string[], maxTokens: number, model = AI_GRADER_MODEL): Promise<string> {
   if (!images.length) return "";
   const parts: GeminiPart[] = [{ text: input }, ...images.map((data) => ({ inlineData: { mimeType: "image/jpeg", data } }))];
-  return geminiGenerateContent(model, [{ role: "user", parts }], system, maxTokens, 21_000);
+  const { text } = await geminiGenerateWithFallback(model, [{ role: "user", parts }], system, maxTokens, {
+    budgetMs: 24_000,
+    candidates: DOCUMENT_READER_MODELS,
+  });
+  return text;
 }
 
 /** Extract a JSON object from model responses that occasionally include fences or explanatory text. */

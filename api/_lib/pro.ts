@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { VercelRequest } from "@vercel/node";
 import { q } from "./db.js";
-import { GEMINI_MODEL, DOCUMENT_READER_MODELS, extractJson, geminiText, geminiVisionText, validateGeminiModel } from "./gemini.js";
+import { GEMINI_MODEL, DOCUMENT_READER_MODELS, extractJson, geminiTextWithFallback, geminiVisionText, validateGeminiModel } from "./gemini.js";
 import { formatDocsForPrompt, processAttachments } from "./attachments.js";
 import { balanceAnswerPositions, sanitizeQuestions, type Question } from "./exams.js";
 import { HttpError, getIp } from "./http.js";
@@ -653,7 +653,9 @@ export async function generateExamBatch(user: SessionUser, rawJobId: unknown, ra
     return found;
   };
 
-  let firstRawText = await geminiText(system, input, budget, { json: true, model });
+  const firstAttempt = await geminiTextWithFallback(system, input, budget, { json: true, model, budgetMs: 20_000 });
+  let activeModel = firstAttempt.model;
+  const firstRawText = firstAttempt.text;
   let raw: any = null;
   let next: Question[] = [];
   try {
@@ -678,7 +680,9 @@ export async function generateExamBatch(user: SessionUser, rawJobId: unknown, ra
     const recoveryInput = `Perintah guru: ${prompt}
 Buat satu soal valid tambahan untuk nomor ${existing.length + 1}. Jangan ulangi atau meniru pertanyaan berikut:
 ${priorQuestions || "Belum ada soal sebelumnya."}`;
-    const recoveryText = await geminiText(recoverySystem, recoveryInput, 900, { json: true, model: recoveryModel, timeoutMs: 12_000 });
+    const recoveryAttempt = await geminiTextWithFallback(recoverySystem, recoveryInput, 900, { json: true, model: recoveryModel, budgetMs: 12_000 });
+    activeModel = recoveryAttempt.model;
+    const recoveryText = recoveryAttempt.text;
     try {
       const recoveryRaw = extractJson(recoveryText);
       const recovered = collectQuestions(recoveryRaw);
@@ -725,7 +729,7 @@ ${priorQuestions || "Belum ada soal sebelumnya."}`;
     );
     if (!updated) throw new HttpError(409, "Draf ulangan tidak ditemukan lagi. Data batch belum dapat disimpan.");
   }
-  return { jobId, examId, title, requestedCount: targetCount, generatedCount: combined.length, done, model, batchAdded: next.length };
+  return { jobId, examId, title, requestedCount: targetCount, generatedCount: combined.length, done, model: activeModel, batchAdded: next.length };
 }
 
 export async function suggestTitle(user: SessionUser, texts: unknown) {
@@ -739,7 +743,7 @@ export async function suggestTitle(user: SessionUser, texts: unknown) {
   const system =
     "Buat satu judul ulangan yang singkat (maksimal 60 karakter) dalam bahasa Indonesia berdasarkan contoh soal berikut. " +
     "Jawab HANYA dengan judulnya saja, tanpa tanda kutip dan tanpa penjelasan.";
-  const answer = await geminiText(system, list.map((t, i) => `${i + 1}. ${t}`).join("\n"), 80);
+  const { text: answer } = await geminiTextWithFallback(system, list.map((t, i) => `${i + 1}. ${t}`).join("\n"), 80, { budgetMs: 15_000 });
   const title = answer.split("\n")[0].replace(/^["'“”\s]+|["'“”\s]+$/g, "").slice(0, 120);
   if (!title) throw new HttpError(502, "AI belum berhasil membuat judul. Coba lagi.");
   return { title };

@@ -15,7 +15,7 @@ import {
 } from "./_lib/session.js";
 import { buildAuthUrl, exchangeCode } from "./_lib/google.js";
 import { completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
-import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateContent, validateGeminiModel } from "./_lib/gemini.js";
+import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateWithFallback, validateGeminiModel } from "./_lib/gemini.js";
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
 import { formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
 import { listUserImages, saveUploadedImage } from "./_lib/images.js";
@@ -423,16 +423,19 @@ async function chatCompletion(ctx: Ctx) {
   });
 
   try {
-    const answer = await geminiGenerateContent(
+    const { text: answer, model: usedModel } = await geminiGenerateWithFallback(
       chatModel,
       geminiContents,
       systemInstruction,
       customTopicActive ? (hasAttachmentContext ? 1000 : 750) : (hasAttachmentContext ? 500 : 300),
-      25_000,
+      {
+        budgetMs: 25_000,
+        candidates: processed.images.length ? DOCUMENT_READER_MODELS : undefined,
+      },
     );
     return json(ctx.res, 200, {
       reply: answer,
-      model: chatModel,
+      model: usedModel,
       ...(processed.docs.length ? { docs: processed.docs.map((doc: ChatDoc) => ({ name: doc.name, text: doc.text })) } : {}),
     });
   } catch (error) {
