@@ -14,6 +14,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^1.2.0",
+    "indonesian-badwords": "^2.8.1",
     "jose": "^6.2.12",
     "mammoth": "^1.13.0",
     "react": "^19.0.0",
