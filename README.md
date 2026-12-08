@@ -24,7 +24,7 @@ Namun dalam praktiknya, Google Form dirancang sebagai pembuat formulir dan surve
 - **Penilaian AI otomatis + koreksi manual**: jawaban singkat, isian rumpang, numerik, dan uraian dinilai otomatis oleh Gemini (`gemini-3.5-flash-lite` dengan fallback otomatis ke model sehat lainnya), dan guru tetap dapat meninjau atau mengubah nilai per soal dari halaman **Hasil**.
 - **Pengaturan lanjutan khusus ujian**:
   - Acak urutan soal per sesi murid dan tampilkan/sembunyikan nilai akhir.
-  - **Lihat soal yang salah saat selesai**: menampilkan daftar soal yang salah/belum tepat beserta jawaban murid dan penjelasan jawaban **tanpa membocorkan kunci jawaban**.
+  - **Lihat soal yang salah saat selesai**: menampilkan daftar soal yang salah/belum tepat beserta jawaban murid, jawaban yang benar, dan penjelasan jawaban setelah ujian selesai.
   - Kontrol mengulang & batas maksimal percobaan per perangkat (`allowRetake` dan `maxAttempts`), dengan statistik mengambil nilai terbaik per perangkat.
   - Mode **Preview** interaktif untuk menguji ulangan dari sudut pandang murid sebelum dipublikasikan, plus kustomisasi banner ulangan, warna aksen, nama, dan logo sekolah (PRO).
 - **Auto-save & pemulihan sesi**: jawaban murid tersimpan otomatis berkala; jika koneksi terputus atau tab tertutup, murid dapat melanjutkan sesi pada perangkat yang sama.
@@ -51,7 +51,7 @@ Namun dalam praktiknya, Google Form dirancang sebagai pembuat formulir dan surve
 | Timer ujian | Bawaan + validasi deadline di server | Membutuhkan add-on pihak ketiga |
 | Format soal | 9 tipe (termasuk menjodohkan, mengurutkan, numerik, tabel Markdown, aksara Jawa) | Fokus formulir umum (tidak ada matching/ordering/aksara Jawa bawaan) |
 | Penilaian isian & uraian | Otomatis oleh AI + koreksi manual guru | Manual atau pencocokan teks persis |
-| Ulasan soal salah tanpa kunci | Didukung (`showWrongQuestions`, hanya soal salah, jawaban murid, & penjelasan) | Umumnya menampilkan skor/kunci atau hanya daftar benar-salah |
+| Ulasan soal salah | Didukung (`showWrongQuestions`, soal salah, jawaban murid, jawaban benar, & penjelasan setelah selesai) | Umumnya menampilkan semua skor/kunci atau hanya daftar benar-salah |
 | Integrasi Sheets / Classroom | Belum tersedia (native) | Native di Google Workspace |
 | Survei bercabang & upload file murid | Belum tersedia | Tersedia lengkap |
 

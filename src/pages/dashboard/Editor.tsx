@@ -484,7 +484,7 @@ export default function Editor({ id }: { id: string }) {
             <div className="toggle-row">
               <div>
                 <strong>{t("Lihat soal yang salah", "Show wrong questions")}</strong>
-                <span>{t("Murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci)", "Students see wrong questions, their answers, and explanations after finishing (no answer key)")}</span>
+                <span>{t("Murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai", "Students see wrong questions, their answers, correct answers, and explanations after finishing")}</span>
               </div>
               <button type="button" className={`toggle ${exam.showWrongQuestions ? "toggle-on" : ""}`} role="switch" aria-checked={exam.showWrongQuestions} aria-label={t("Murid dapat melihat soal yang salah saat sudah selesai", "Students can view wrong questions after finishing")} onClick={() => patch({ showWrongQuestions: !exam.showWrongQuestions })}>
                 <span />

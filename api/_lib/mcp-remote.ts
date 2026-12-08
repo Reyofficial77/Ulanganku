@@ -402,7 +402,7 @@ const REMOTE_TOOLS = [
         showWrongQuestions: {
           type: "boolean",
           default: false,
-          description: "Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)",
+          description: "Izinkan murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai",
         },
         allowRetake: { type: "boolean", default: false },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99, default: 0, description: "Batas percobaan (0 = tanpa batas, atau minimal 2 jika allowRetake aktif)" },
@@ -441,7 +441,7 @@ const REMOTE_TOOLS = [
         showScore: { type: "boolean" },
         showWrongQuestions: {
           type: "boolean",
-          description: "Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)",
+          description: "Izinkan murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai",
         },
         allowRetake: { type: "boolean" },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99 },
@@ -467,7 +467,7 @@ const REMOTE_TOOLS = [
         showScore: { type: "boolean" },
         showWrongQuestions: {
           type: "boolean",
-          description: "Izinkan murid melihat soal yang salah, jawabannya, dan penjelasan setelah selesai (tanpa kunci jawaban)",
+          description: "Izinkan murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai",
         },
         allowRetake: { type: "boolean" },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99, description: "0 = tanpa batas, atau 2–99 jika allowRetake aktif" },
@@ -604,7 +604,7 @@ const QUESTION_SCHEMA_DOC = [
   "- `format` tetap menentukan bentuk jawaban (misal `kind: 'story'`, `format: 'multiple_choice'`).",
   "",
   "## Pengaturan Lanjutan Ulangan & Fitur PRO",
-  "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `showWrongQuestions` (murid dapat melihat soal yang salah, jawabannya, dan penjelasan tanpa kunci), `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
+  "- Gunakan `update_exam_settings` untuk mengubah pengaturan lanjutan tanpa menyentuh soal (aman dipakai meskipun sudah ada peserta): `durationMin`, `className`, `instructions`, `shuffle`, `showScore`, `showWrongQuestions` (murid dapat melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan), `allowRetake`, `maxAttempts` (`0` = tanpa batas, atau `2..99` saat `allowRetake` aktif), dan `bannerUrl` (khusus PRO).",
   "- Gunakan `upload_image` / `list_images` untuk mengelola gambar `/api/img/<uuid>` (banner ulangan, logo sekolah, atau gambar soal).",
   "- Gunakan `get_pro_settings`, `update_pro_branding`, dan `update_pro_ai_config` untuk memeriksa status PRO serta mengatur branding sekolah & konfigurasi AI PRO.",
   "",

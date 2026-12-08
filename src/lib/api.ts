@@ -177,9 +177,13 @@ export type WrongQuestionReview = {
   image: string | null;
   text: string;
   options?: string[];
+  correctIndex?: number;
+  correctIndices?: number[];
+  acceptedAnswers?: string[];
   studentAnswer: AnswerValue | null;
-  studentMatches?: { left: string; answer: string | null }[];
+  studentMatches?: { left: string; answer: string | null; correctAnswer: string }[];
   studentOrder?: { rank: number | null; text: string }[];
+  correctOrderItems?: string[];
   explanation: string;
 };
 

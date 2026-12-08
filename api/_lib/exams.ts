@@ -349,16 +349,20 @@ export type WrongQuestionReview = {
   image: string | null;
   text: string;
   options?: string[];
+  correctIndex?: number;
+  correctIndices?: number[];
+  acceptedAnswers?: string[];
   studentAnswer: AnswerValue | null;
-  studentMatches?: { left: string; answer: string | null }[];
+  studentMatches?: { left: string; answer: string | null; correctAnswer: string }[];
   studentOrder?: { rank: number | null; text: string }[];
+  correctOrderItems?: string[];
   explanation: string;
 };
 
 /**
- * Bangun daftar ulasan soal yang salah/belum tepat untuk murid setelah selesai.
- * Kunci jawaban (correctIndex, correctIndices, acceptedAnswers, matchPairs[].right,
- * correctOrder, dan rubric) tidak pernah disertakan.
+ * Bangun daftar ulasan soal yang salah/belum tepat untuk murid setelah selesai
+ * (`done && showWrongQuestions && pending === 0`). Rubrik internal (`rubric`)
+ * tidak pernah disertakan.
  */
 export function buildWrongQuestionsReview(
   questions: Question[],
@@ -388,11 +392,16 @@ export function buildWrongQuestionsReview(
 
     if (q.format === "multiple_choice" || q.format === "true_false") {
       base.options = q.options;
+      base.correctIndex = q.correctIndex;
       base.studentAnswer = typeof answer === "number" ? answer : null;
     } else if (q.format === "multiple_select") {
       base.options = q.options;
+      base.correctIndices = q.correctIndices ?? [];
       base.studentAnswer = Array.isArray(answer) ? answer : null;
-    } else if (["short_answer", "fill_blank", "numeric", "essay"].includes(q.format)) {
+    } else if (["short_answer", "fill_blank", "numeric"].includes(q.format)) {
+      base.acceptedAnswers = q.acceptedAnswers.filter((a) => a.trim());
+      base.studentAnswer = typeof answer === "string" && answer.trim() ? answer : null;
+    } else if (q.format === "essay") {
       base.studentAnswer = typeof answer === "string" && answer.trim() ? answer : null;
     } else if (q.format === "matching") {
       let selected: Record<string, unknown> = {};
@@ -411,11 +420,13 @@ export function buildWrongQuestionsReview(
         return {
           left: pair.left,
           answer: typeof raw === "string" && raw.trim() ? raw : null,
+          correctAnswer: pair.right,
         };
       });
     } else if (q.format === "ordering") {
       const ranks = Array.isArray(answer) ? answer : [];
-      const entries = (q.orderItems ?? []).map((text, itemIndex) => {
+      const orderItems = q.orderItems ?? [];
+      const entries = orderItems.map((text, itemIndex) => {
         const rawRank = typeof ranks[itemIndex] === "number" ? ranks[itemIndex] : -1;
         return {
           text,
@@ -430,6 +441,9 @@ export function buildWrongQuestionsReview(
         return a.hash.localeCompare(b.hash);
       });
       base.studentOrder = entries.map(({ rank, text }) => ({ rank, text }));
+      base.correctOrderItems = q.correctOrder?.length
+        ? q.correctOrder.map((itemIdx) => orderItems[itemIdx]).filter((v): v is string => typeof v === "string")
+        : orderItems;
     }
 
     items.push(base);
