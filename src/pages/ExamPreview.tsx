@@ -17,7 +17,7 @@ import {
 import { formatClock } from "../lib/format";
 import { useTitle } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
-import { getFormatLabel } from "../lib/questions";
+import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
 import { Link, navigate } from "../lib/router";
 import NotFound from "./NotFound";
 import { AnswerInput, Intro, seededShuffle } from "./PublicExam";
@@ -226,6 +226,7 @@ export default function ExamPreview({ id }: { id: string }) {
   const [startedAt, setStartedAt] = useState<number>(() => Date.now());
   const [remaining, setRemaining] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [showMissing, setShowMissing] = useState(false);
 
   const publicExam = useMemo(() => (rawExam ? toPublicExam(rawExam, branding) : null), [rawExam, branding]);
   const brand = publicExam?.brand ?? null;
@@ -297,6 +298,7 @@ export default function ExamPreview({ id }: { id: string }) {
     setStudentName(name.trim() || "Murid Simulasi");
     setAnswers({});
     setConfirming(false);
+    setShowMissing(false);
     setAttemptSeed((n) => n + 1);
     const now = Date.now();
     setStartedAt(now);
@@ -308,6 +310,7 @@ export default function ExamPreview({ id }: { id: string }) {
   function resetPreview() {
     setAnswers({});
     setConfirming(false);
+    setShowMissing(false);
     setPhase("intro");
     window.scrollTo(0, 0);
   }
@@ -340,11 +343,35 @@ export default function ExamPreview({ id }: { id: string }) {
     );
   }
 
-  const answered = questions.filter((q) => answers[q.id] !== undefined).length;
-  const unanswered = questions.length - answered;
+  const unansweredIndices = useMemo(
+    () =>
+      questions.reduce<number[]>((acc, question, idx) => {
+        if (!isPublicQuestionAnswered(question, answers[question.id])) acc.push(idx);
+        return acc;
+      }, []),
+    [questions, answers],
+  );
+  const unanswered = unansweredIndices.length;
+  const answered = questions.length - unanswered;
   const timeUp = phase === "exam" && remaining <= 0;
   const urgent = phase === "exam" && remaining <= 60 && !timeUp;
   const previewResult = rawExam && phase === "result" ? gradePreview(rawExam.questions, answers) : null;
+
+  useEffect(() => {
+    if (showMissing && unanswered === 0) setShowMissing(false);
+  }, [showMissing, unanswered]);
+
+  function requestPreviewConfirm() {
+    if (unanswered > 0 && !timeUp) {
+      setShowMissing(true);
+      const firstId = questions[unansweredIndices[0]]?.id;
+      if (firstId) {
+        document.getElementById(`sq-${firstId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+    setConfirming(true);
+  }
 
   return (
     <div className="student-page" style={brandStyle}>
@@ -410,34 +437,50 @@ export default function ExamPreview({ id }: { id: string }) {
             </div>
 
             <div className="student-questions">
-              {questions.map((question, index) => (
-                <fieldset className="student-question" key={question.id}>
-                  <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
-                  <div className="sq-head">
-                    <span className="question-number">{index + 1}</span>
-                    <span className="sq-meta">
-                      {getFormatLabel(question.format)}
-                      {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
-                    </span>
-                  </div>
-                  {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
-                  {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
-                  <div className="question-text">
-                    <MarkdownContent content={question.text || t("Teks soal belum ditulis", "Question text not written yet")} disableLinks />
-                  </div>
-                  <AnswerInput
-                    question={question}
-                    disabled={false}
-                    value={answers[question.id]}
-                    onChange={(value) => choose(question.id, value)}
-                  />
-                </fieldset>
-              ))}
+              {questions.map((question, index) => {
+                const missing = showMissing && !isPublicQuestionAnswered(question, answers[question.id]) && !timeUp;
+                return (
+                  <fieldset className={`student-question${missing ? " student-question-missing" : ""}`} id={`sq-${question.id}`} key={question.id}>
+                    <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
+                    <div className="sq-head">
+                      <span className="question-number">{index + 1}</span>
+                      <span className="sq-meta">
+                        {getFormatLabel(question.format)}
+                        {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
+                      </span>
+                      {missing && <span className="sq-required">{t("Wajib dijawab", "Required")}</span>}
+                    </div>
+                    {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
+                    {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
+                    <div className="question-text">
+                      <MarkdownContent content={question.text || t("Teks soal belum ditulis", "Question text not written yet")} disableLinks />
+                    </div>
+                    <AnswerInput
+                      question={question}
+                      disabled={false}
+                      value={answers[question.id]}
+                      onChange={(value) => choose(question.id, value)}
+                    />
+                  </fieldset>
+                );
+              })}
             </div>
+
+            {showMissing && unanswered > 0 && !timeUp && (
+              <div className="notice notice-danger" role="alert">
+                <Icon name="alert" size={16} />
+                <span>
+                  {t(
+                    `Semua soal wajib dijawab sebelum mengumpulkan. Masih ada ${unanswered} soal belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+                    `All questions must be answered before submitting. ${unanswered} question(s) still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+                  )}
+                </span>
+              </div>
+            )}
 
             <div className="runner-footer">
               <span className="muted">{t("Mode preview · tidak disimpan ke database", "Preview mode · not saved to database")}</span>
-              <button type="button" className="btn btn-primary btn-lg" onClick={() => setConfirming(true)}>
+              <button type="button" className="btn btn-primary btn-lg" onClick={requestPreviewConfirm}>
                 {t("Kumpulkan jawaban", "Submit answers")}
               </button>
             </div>

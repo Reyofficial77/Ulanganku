@@ -1,4 +1,4 @@
-import { api, type Format, type Kind, type Question } from "./api";
+import { api, type AnswerValue, type Format, type Kind, type PublicQuestion, type Question } from "./api";
 import { uid } from "./hooks";
 import { tr } from "./preferences";
 import { uploadName } from "./upload";
@@ -114,6 +114,49 @@ export function isComplete(question: Question) {
   if (question.format === "matching") return (question.matchPairs ?? []).length >= 2 && (question.matchPairs ?? []).every((pair) => pair.left.trim() && pair.right.trim());
   if (question.format === "ordering") return (question.orderItems ?? []).length >= 2 && (question.orderItems ?? []).every((item) => item.trim());
   return true;
+}
+
+/** Periksa apakah soal pada halaman murid sudah dijawab lengkap sesuai formatnya. */
+export function isPublicQuestionAnswered(question: PublicQuestion, answer: AnswerValue | undefined): boolean {
+  if (answer === undefined || answer === null) return false;
+  if (question.format === "multiple_choice" || question.format === "true_false") {
+    return typeof answer === "number" && Number.isInteger(answer) && answer >= 0 && answer < question.options.length;
+  }
+  if (question.format === "multiple_select") {
+    return (
+      Array.isArray(answer) &&
+      answer.length > 0 &&
+      answer.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < question.options.length)
+    );
+  }
+  if (question.format === "matching") {
+    const items = question.matchItems ?? [];
+    if (items.length === 0 || typeof answer !== "string") return false;
+    try {
+      const parsed = JSON.parse(answer);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const map = parsed as Record<string, unknown>;
+      return items.every(
+        (item) =>
+          Object.prototype.hasOwnProperty.call(map, item) &&
+          typeof map[item] === "string" &&
+          (map[item] as string).trim().length > 0,
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (question.format === "ordering") {
+    const size = question.orderItems?.length ?? 0;
+    return (
+      size > 0 &&
+      Array.isArray(answer) &&
+      answer.length === size &&
+      answer.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < size) &&
+      new Set(answer).size === size
+    );
+  }
+  return typeof answer === "string" && answer.trim().length > 0;
 }
 
 const MAX_BYTES = 1_200_000;

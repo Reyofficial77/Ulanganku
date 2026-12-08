@@ -221,6 +221,53 @@ export function sanitizeAnswers(input: unknown, questions: Question[]): Answers 
   return out;
 }
 
+/** Periksa apakah sebuah soal sudah dijawab lengkap sesuai formatnya. */
+export function isQuestionAnswered(question: Question, answer: AnswerValue | undefined): boolean {
+  if (answer === undefined || answer === null) return false;
+  if (question.format === "multiple_choice" || question.format === "true_false") {
+    return typeof answer === "number" && Number.isInteger(answer) && answer >= 0 && answer < question.options.length;
+  }
+  if (question.format === "multiple_select") {
+    return (
+      Array.isArray(answer) &&
+      answer.length > 0 &&
+      answer.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < question.options.length)
+    );
+  }
+  if (question.format === "matching") {
+    const pairs = question.matchPairs ?? [];
+    if (pairs.length === 0 || typeof answer !== "string") return false;
+    try {
+      const parsed = JSON.parse(answer);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const map = parsed as Record<string, unknown>;
+      return pairs.every(
+        (pair) =>
+          Object.hasOwn(map, pair.left) &&
+          typeof map[pair.left] === "string" &&
+          (map[pair.left] as string).trim().length > 0,
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (question.format === "ordering") {
+    const size = question.orderItems?.length ?? 0;
+    return (
+      size > 0 &&
+      Array.isArray(answer) &&
+      answer.length === size &&
+      answer.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < size) &&
+      new Set(answer).size === size
+    );
+  }
+  return typeof answer === "string" && answer.trim().length > 0;
+}
+
+export function getUnansweredQuestionIds(questions: Question[], answers: Answers): string[] {
+  return questions.filter((question) => !isQuestionAnswered(question, answers[question.id])).map((question) => question.id);
+}
+
 export function normalizeText(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim().replace(/^[\s.,;:!?"'`()]+|[\s.,;:!?"'`()]+$/g, "");
 }

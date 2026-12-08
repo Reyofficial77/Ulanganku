@@ -4,7 +4,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
  * Dedicated logout endpoint. Keep this handler independent from the shared API,
  * JWT verification, and database modules so logout still works during outages.
  */
-export default function logoutHandler(req: VercelRequest, res: VercelResponse) {
+export default async function logoutHandler(req: VercelRequest, res: VercelResponse) {
   if ((req.method ?? "GET").toUpperCase() !== "POST") {
     res.setHeader("Allow", "POST");
     res.setHeader("Cache-Control", "no-store");
@@ -12,8 +12,26 @@ export default function logoutHandler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: "Metode tidak diizinkan." });
   }
 
+  const fetchSite = String(req.headers["sec-fetch-site"] ?? "").trim().toLowerCase();
+  if (fetchSite === "cross-site") {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.status(403).json({ error: "Origin tidak diizinkan." });
+  }
+
   const sourceHeader = req.headers.origin || req.headers.referer;
-  if (sourceHeader) {
+  if (!sourceHeader) {
+    const contentType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+    if (
+      contentType === "application/x-www-form-urlencoded" ||
+      contentType === "multipart/form-data" ||
+      contentType === "text/plain"
+    ) {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.status(403).json({ error: "Content-Type tidak diizinkan tanpa origin." });
+    }
+  } else {
     const allowedHosts = [req.headers["x-forwarded-host"], req.headers.host]
       .flatMap((value) => String(value ?? "").split(","))
       .map((value) => value.trim().toLowerCase())
@@ -30,6 +48,13 @@ export default function logoutHandler(req: VercelRequest, res: VercelResponse) {
       res.setHeader("X-Content-Type-Options", "nosniff");
       return res.status(403).json({ error: "Origin tidak diizinkan." });
     }
+  }
+
+  try {
+    const { revokeSessionFromRequest } = await import("../_lib/session.js");
+    await revokeSessionFromRequest(req);
+  } catch {
+    // Logout tetap harus menghapus cookie meskipun database/konfigurasi sedang bermasalah.
   }
 
   const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "")

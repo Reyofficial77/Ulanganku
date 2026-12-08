@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { q } from "./db.js";
@@ -6,7 +6,10 @@ import { HttpError, parseCookies, serializeCookie } from "./http.js";
 
 export const SESSION_COOKIE = "ulanganku_session";
 export const STATE_COOKIE = "ulanganku_oauth";
+export const PARTICIPANT_COOKIE = "ulanganku_participant";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
+const PARTICIPANT_SECONDS = 60 * 60 * 24 * 180;
+const PARTICIPANT_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export type SessionUser = {
   id: string;
@@ -30,6 +33,7 @@ export async function createSessionCookie(user: SessionUser, secure: boolean) {
     picture: user.picture,
   })
     .setProtectedHeader({ alg: "HS256" })
+    .setJti(randomBytes(16).toString("hex"))
     .setSubject(user.id)
     .setIssuedAt()
     .setExpirationTime(`${SESSION_SECONDS}s`)
@@ -39,6 +43,70 @@ export async function createSessionCookie(user: SessionUser, secure: boolean) {
 
 export function clearSessionCookie(secure: boolean) {
   return serializeCookie(SESSION_COOKIE, "", { maxAge: 0, secure });
+}
+
+export async function createParticipantCookie(participantId: string, secure: boolean) {
+  const token = await new SignJWT({ typ: "participant" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(participantId)
+    .setIssuedAt()
+    .setExpirationTime(`${PARTICIPANT_SECONDS}s`)
+    .sign(secretKey());
+  return serializeCookie(PARTICIPANT_COOKIE, token, { maxAge: PARTICIPANT_SECONDS, secure });
+}
+
+export async function getParticipantId(req: VercelRequest): Promise<string | null> {
+  const token = parseCookies(req)[PARTICIPANT_COOKIE];
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
+    if (payload.typ !== "participant" || typeof payload.sub !== "string") return null;
+    return PARTICIPANT_ID_RE.test(payload.sub) ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+function appendCookie(res: VercelResponse, cookie: string) {
+  const prev = res.getHeader("Set-Cookie");
+  if (!prev) {
+    res.setHeader("Set-Cookie", cookie);
+  } else if (Array.isArray(prev)) {
+    res.setHeader("Set-Cookie", [...prev.map(String), cookie]);
+  } else {
+    res.setHeader("Set-Cookie", [String(prev), cookie]);
+  }
+}
+
+export async function ensureParticipantId(req: VercelRequest, res: VercelResponse, secure: boolean): Promise<string> {
+  const existing = await getParticipantId(req);
+  if (existing) return existing;
+  const id = randomBytes(16).toString("hex");
+  const cookie = await createParticipantCookie(id, secure);
+  appendCookie(res, cookie);
+  return id;
+}
+
+export async function revokeSessionFromRequest(req: VercelRequest): Promise<void> {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return;
+  try {
+    const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
+    if (payload.typ === "participant") return;
+    if (typeof payload.jti === "string" && payload.jti && typeof payload.exp === "number") {
+      await q(
+        `INSERT INTO revoked_sessions (jti, user_id, expires_at)
+         VALUES ($1, $2, to_timestamp($3))
+         ON CONFLICT (jti) DO NOTHING`,
+        [payload.jti, typeof payload.sub === "string" ? payload.sub : null, payload.exp],
+      );
+      if (Math.random() < 0.1) {
+        q("DELETE FROM revoked_sessions WHERE expires_at < now()").catch(() => {});
+      }
+    }
+  } catch {
+    // Abaikan error revokasi saat token tidak valid atau DB sedang tidak tersedia.
+  }
 }
 
 export function serializeSessionStateCookie(state: string, next: string, nonce: string, secure: boolean) {
@@ -83,7 +151,14 @@ export async function getSession(req: VercelRequest): Promise<SessionUser | null
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
-    if (!payload.sub) return null;
+    if (!payload.sub || payload.typ === "participant") return null;
+    if (typeof payload.jti === "string" && payload.jti) {
+      const revoked = await q(
+        "SELECT 1 FROM revoked_sessions WHERE jti = $1 AND expires_at > now() LIMIT 1",
+        [payload.jti],
+      );
+      if (revoked[0]) return null;
+    }
     return {
       id: payload.sub,
       email: String(payload.email ?? ""),

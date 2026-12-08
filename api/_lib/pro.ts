@@ -5,6 +5,7 @@ import { GEMINI_MODEL, DOCUMENT_READER_MODELS, extractJson, geminiTextWithFallba
 import { formatDocsForPrompt, processAttachments } from "./attachments.js";
 import { balanceAnswerPositions, sanitizeQuestions, type Question } from "./exams.js";
 import { HttpError, getIp } from "./http.js";
+import { checkDistributedRateLimit } from "./rate-limit.js";
 import type { SessionUser } from "./session.js";
 
 /** Promo uji coba (hari). Hanya untuk email yang sudah terdaftar di tabel pro_access. */
@@ -277,14 +278,9 @@ export async function loadActiveProAiConfig(userId: string): Promise<{ enabled: 
 
 /* -------------------------------- AI PRO ------------------------------- */
 
-// Batas permintaan AI per akun (disimpan di memori fungsi, cukup untuk mencegah penyalahgunaan sederhana).
-const aiHits = new Map<string, number[]>();
-function aiRateLimit(userId: string, limit = 30) {
-  const now = Date.now();
-  const recent = (aiHits.get(userId) ?? []).filter((t) => now - t < 60_000);
-  if (recent.length >= limit) throw new HttpError(429, "Terlalu banyak permintaan AI. Tunggu satu menit lalu coba lagi.");
-  recent.push(now);
-  aiHits.set(userId, recent);
+async function aiRateLimit(userId: string, limit = 30) {
+  const { allowed } = await checkDistributedRateLimit("pro-ai", userId, limit, 60_000);
+  if (!allowed) throw new HttpError(429, "Terlalu banyak permintaan AI. Tunggu satu menit lalu coba lagi.");
 }
 
 const OPTION_LETTERS = /^\s*[A-Ha-h][.)]\s+/;
@@ -523,7 +519,7 @@ export async function startExamGeneration(user: SessionUser, prompt: unknown, re
   await requirePro(user.id);
   const text = typeof prompt === "string" ? prompt.trim().slice(0, 1800) : "";
   if (text.length < 5) throw new HttpError(400, "Tulis perintah yang lebih jelas, misalnya: buatkan ulangan IPA kelas 8 tentang tekanan, 40 soal.");
-  aiRateLimit(user.id);
+  await aiRateLimit(user.id);
   const modelText = typeof requestedModel === "string" ? requestedModel.trim() : "";
 
   // Validasi model dan ekstraksi file berjalan paralel agar waktu analisis materi tidak terbuang menunggu katalog model.
@@ -571,7 +567,7 @@ export async function generateExamBatch(user: SessionUser, rawJobId: unknown, ra
   if (job.status === "complete" || existing.length >= targetCount) {
     return { jobId, examId: job.exam_id, title: job.title, requestedCount: targetCount, generatedCount: existing.length, done: true, model: job.model };
   }
-  aiRateLimit(user.id, 90);
+  await aiRateLimit(user.id, 90);
   const model = await validateGeminiModel(String(job.model || GEMINI_MODEL)).catch(() => GEMINI_MODEL);
   const requestedBatchSize = Number(rawBatchSize);
   const batchSize = Number.isInteger(requestedBatchSize)
@@ -738,7 +734,7 @@ export async function suggestTitle(user: SessionUser, texts: unknown) {
     ? texts.map((t) => String(t ?? "").trim().slice(0, 300)).filter(Boolean).slice(0, 8)
     : [];
   if (list.length === 0) throw new HttpError(400, "Isi minimal satu soal dulu agar AI bisa membuat judul.");
-  aiRateLimit(user.id);
+  await aiRateLimit(user.id);
 
   const system =
     "Buat satu judul ulangan yang singkat (maksimal 60 karakter) dalam bahasa Indonesia berdasarkan contoh soal berikut. " +

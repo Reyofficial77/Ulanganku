@@ -8,11 +8,15 @@ import {
   assertSameOrigin,
   clearSessionCookie,
   createSessionCookie,
+  ensureParticipantId,
   extractMcpBearerToken,
+  getParticipantId,
   getSession,
   requireUser,
+  revokeSessionFromRequest,
   setCookie,
 } from "./_lib/session.js";
+import { assertDistributedRateLimit } from "./_lib/rate-limit.js";
 import { buildAuthUrl, exchangeCode } from "./_lib/google.js";
 import { completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
 import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateWithFallback, validateGeminiModel } from "./_lib/gemini.js";
@@ -26,6 +30,7 @@ import { sanitizeStoredStudentName, validateStudentName } from "./_lib/student-n
 import {
   SUMMARY_SQL,
   buildWrongQuestionsReview,
+  getUnansweredQuestionIds,
   gradeSubmission,
   hydrateQuestions,
   num,
@@ -110,7 +115,7 @@ function isDirectLogoutRequest(req: VercelRequest) {
   }
 }
 
-function handleLogoutWithoutSession(req: VercelRequest, res: VercelResponse) {
+async function handleLogoutWithoutSession(req: VercelRequest, res: VercelResponse) {
   // Logout must not depend on JWT verification, SESSION_SECRET, or database availability,
   // but still verifies same-origin to prevent Logout CSRF.
   try {
@@ -123,6 +128,7 @@ function handleLogoutWithoutSession(req: VercelRequest, res: VercelResponse) {
     res.end(JSON.stringify({ error: "Origin tidak diizinkan." }));
     return;
   }
+  await revokeSessionFromRequest(req).catch(() => {});
   const proto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
   const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0].trim().toLowerCase();
   const secure = proto ? proto === "https" : !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
@@ -141,7 +147,7 @@ function handleLogoutWithoutSession(req: VercelRequest, res: VercelResponse) {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     // Handle logout before common middleware to avoid 500s caused by session/config checks.
-    if (isDirectLogoutRequest(req)) return handleLogoutWithoutSession(req, res);
+    if (isDirectLogoutRequest(req)) return await handleLogoutWithoutSession(req, res);
     await handle(req, res);
   } catch (fatal) {
     console.error("fatal:", fatal);
@@ -201,50 +207,17 @@ async function handle(req: VercelRequest, res: VercelResponse) {
 
 // Chatbot publik/landing selalu memakai Gemini 4 Hydrogen. Pengguna PRO dapat memilih model melalui permintaan terautentikasi.
 const CHAT_MODEL = GEMINI_MODEL;
-const CHAT_WINDOW_MS = 60_000;
 const CHAT_MAX_REQUESTS = 15;
 const CHAT_SCOPE_REPLY = "Maaf, saya hanya bisa membantu hal yang berkaitan dengan platform Ulanganku, seperti login, dashboard, pembuatan dan pengelolaan ujian, template, hasil, serta fitur PRO. Silakan tanyakan hal yang berkaitan dengan Ulanganku ya.";
-const chatRequestCounts = new Map<string, { count: number; resetAt: number }>();
-const ipBuckets = new Map<string, { count: number; resetAt: number }>();
 
-/** Pembatas permintaan generik per IP dan nama bucket (sliding window 1 menit). */
-function checkIpRateLimit(bucket: string, ip: string, maxRequests: number, windowMs = 60_000): boolean {
-  const now = Date.now();
-  if (ipBuckets.size > 1000) {
-    for (const [key, entry] of ipBuckets) if (entry.resetAt <= now) ipBuckets.delete(key);
-  }
-  const key = `${bucket}:${ip || "unknown"}`;
-  const entry = ipBuckets.get(key);
-  if (!entry || entry.resetAt <= now) {
-    ipBuckets.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (entry.count >= maxRequests) return false;
-  entry.count += 1;
-  return true;
-}
-
-function assertIpRateLimit(ctx: Ctx, bucket: string, maxRequests: number, message = "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.") {
-  if (!checkIpRateLimit(bucket, getIp(ctx.req), maxRequests)) {
-    ctx.res.setHeader("Retry-After", "60");
-    throw new HttpError(429, message);
-  }
-}
-
-/** Batas pesan per IP: CHAT_MAX_REQUESTS per CHAT_WINDOW_MS. */
-function checkChatRateLimit(ip: string): boolean {
-  const now = Date.now();
-  if (chatRequestCounts.size > 500) {
-    for (const [key, entry] of chatRequestCounts) if (entry.resetAt <= now) chatRequestCounts.delete(key);
-  }
-  const entry = chatRequestCounts.get(ip);
-  if (!entry || entry.resetAt <= now) {
-    chatRequestCounts.set(ip, { count: 1, resetAt: now + CHAT_WINDOW_MS });
-    return true;
-  }
-  if (entry.count >= CHAT_MAX_REQUESTS) return false;
-  entry.count += 1;
-  return true;
+/** Pembatas permintaan terdistribusi per IP dan nama bucket (sliding window 1 menit). */
+async function assertIpRateLimit(
+  ctx: Ctx,
+  bucket: string,
+  maxRequests: number,
+  message = "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
+) {
+  await assertDistributedRateLimit(ctx.res, bucket, getIp(ctx.req) || "unknown", maxRequests, { message });
 }
 
 // Chatbot bantuan produk tidak boleh berubah menjadi chatbot umum. Guard ini sengaja
@@ -290,11 +263,12 @@ async function chatCompletion(ctx: Ctx) {
     throw new HttpError(503, "Chatbot belum dikonfigurasi. Tambahkan GEMINI_API_KEY dari Google AI Studio ke Environment Variables Vercel.");
   }
 
-  const ip = getIp(ctx.req) || "unknown";
-  if (!checkChatRateLimit(ip)) {
-    ctx.res.setHeader("Retry-After", "60");
-    throw new HttpError(429, "Batas pesan sementara tercapai. Tunggu sekitar satu menit lalu coba lagi.");
-  }
+  await assertIpRateLimit(
+    ctx,
+    "chat",
+    CHAT_MAX_REQUESTS,
+    "Batas pesan sementara tercapai. Tunggu sekitar satu menit lalu coba lagi.",
+  );
 
   if (!Array.isArray(ctx.body.messages)) throw new HttpError(400, "Format percakapan tidak valid.");
   const rawMessages: any[] = ctx.body.messages.slice(-10).filter((item: unknown) => item && typeof item === "object");
@@ -452,14 +426,14 @@ async function route(ctx: Ctx) {
   if (a === "mcp" && b === "auth") return mcpAuthRoutes(ctx);
   if (a === "mcp" && b === "oauth") {
     if (c === "register" && method === "POST") {
-      assertIpRateLimit(ctx, "mcp-oauth-register", 5);
+      await assertIpRateLimit(ctx, "mcp-oauth-register", 5);
     } else {
-      assertIpRateLimit(ctx, "mcp-oauth", 40);
+      await assertIpRateLimit(ctx, "mcp-oauth", 40);
     }
     return handleMcpOAuth(ctx);
   }
   if (a === "mcp" && !b) {
-    assertIpRateLimit(ctx, "mcp-remote", 90);
+    await assertIpRateLimit(ctx, "mcp-remote", 90);
     return handleRemoteMcp(ctx);
   }
 
@@ -688,7 +662,7 @@ async function authRoutes(ctx: Ctx) {
 
   // WebView menukar kode sekali pakai (dari deep link) + nonce miliknya menjadi sesi login.
   if (segs[1] === "app-exchange" && method === "POST") {
-    assertIpRateLimit(ctx, "app-exchange", 10, "Terlalu banyak percobaan login. Tunggu satu menit lalu coba lagi.");
+    await assertIpRateLimit(ctx, "app-exchange", 10, "Terlalu banyak percobaan login. Tunggu satu menit lalu coba lagi.");
     const code = String(ctx.body.code ?? "");
     const nonce = String(ctx.body.nonce ?? "");
     if (!/^[0-9a-f]{48}$/.test(code) || !NONCE_RE.test(nonce)) {
@@ -710,6 +684,7 @@ async function authRoutes(ctx: Ctx) {
   }
 
   if (segs[1] === "logout" && method === "POST") {
+    await revokeSessionFromRequest(req).catch(() => {});
     res.setHeader("Set-Cookie", clearSessionCookie(secure));
     return json(res, 200, { ok: true });
   }
@@ -724,7 +699,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
   const action = segs[2];
 
   if (action === "start" && method === "POST") {
-    assertIpRateLimit(ctx, "mcp-auth-start", 20);
+    await assertIpRateLimit(ctx, "mcp-auth-start", 20);
     await q("DELETE FROM mcp_auth_requests WHERE expires_at < now()");
     const requestId = randomBytes(16).toString("hex");
     const pollSecret = randomBytes(32).toString("hex");
@@ -742,7 +717,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
   }
 
   if (action === "login" && method === "GET") {
-    assertIpRateLimit(ctx, "mcp-auth-login", 30);
+    await assertIpRateLimit(ctx, "mcp-auth-login", 30);
     const reqId = ctx.url.searchParams.get("req") ?? "";
     const rows = /^[0-9a-f]{32}$/.test(reqId)
       ? await q(
@@ -764,7 +739,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
   }
 
   if (action === "poll" && method === "POST") {
-    assertIpRateLimit(ctx, "mcp-auth-poll", 60);
+    await assertIpRateLimit(ctx, "mcp-auth-poll", 60);
     const requestId = String(ctx.body.requestId ?? "");
     const pollSecret = String(ctx.body.pollSecret ?? "");
     const label = String(ctx.body.label ?? "AI Agent (MCP)").trim().slice(0, 80) || "AI Agent (MCP)";
@@ -927,6 +902,13 @@ async function gradeSubmissionRowWithAi(questions: Question[], row: Record<strin
 }
 
 async function gradeDashboardAi(ctx: Ctx, userId: string) {
+  await assertDistributedRateLimit(
+    ctx.res,
+    "teacher-grade-ai",
+    userId,
+    30,
+    { message: "Terlalu banyak permintaan penilaian AI. Tunggu sebentar lalu coba lagi." },
+  );
   const rows = await q(
     `SELECT s.*, e.questions
      FROM submissions s JOIN exams e ON e.id = s.exam_id
@@ -1335,6 +1317,13 @@ async function gradeEssays(ctx: Ctx, examId: string, submissionId: string, userI
 }
 
 async function gradeSubmissionAi(ctx: Ctx, examId: string, submissionId: string, userId: string) {
+  await assertDistributedRateLimit(
+    ctx.res,
+    "teacher-grade-ai",
+    userId,
+    30,
+    { message: "Terlalu banyak permintaan penilaian AI. Tunggu sebentar lalu coba lagi." },
+  );
   const { exam, row } = await loadSubmission(examId, submissionId, userId);
   if (row.status !== "done") throw new HttpError(409, "Murid belum mengumpulkan jawaban.");
 
@@ -1347,6 +1336,13 @@ async function gradeSubmissionAi(ctx: Ctx, examId: string, submissionId: string,
 }
 
 async function gradeExamAi(ctx: Ctx, examId: string, userId: string) {
+  await assertDistributedRateLimit(
+    ctx.res,
+    "teacher-grade-ai",
+    userId,
+    30,
+    { message: "Terlalu banyak permintaan penilaian AI. Tunggu sebentar lalu coba lagi." },
+  );
   const exam = await loadExam(examId, userId);
   const doneRows = await q(
     "SELECT * FROM submissions WHERE exam_id = $1 AND status = 'done' ORDER BY submitted_at ASC NULLS LAST, started_at ASC",
@@ -1425,9 +1421,9 @@ async function loadPublic(slug: string) {
   return rows[0];
 }
 
-function deviceIdOf(body: Record<string, any>) {
-  const id = String(body.deviceId ?? "");
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new HttpError(400, "Perangkat tidak valid.");
+async function requireParticipantId(req: VercelRequest): Promise<string> {
+  const id = await getParticipantId(req);
+  if (!id) throw new HttpError(401, "Sesi peserta tidak valid. Muat ulang halaman ulangan.");
   return id;
 }
 
@@ -1486,11 +1482,11 @@ async function latestSubmission(examId: string, deviceId: string) {
 }
 
 async function gradeAiSubmission(ctx: Ctx, slug: string) {
-  assertIpRateLimit(ctx, "public-grade-ai", 10, "Terlalu banyak permintaan penilaian AI. Tunggu sebentar lalu coba lagi.");
-  const { body, res } = ctx;
+  await assertIpRateLimit(ctx, "public-grade-ai", 10, "Terlalu banyak permintaan penilaian AI. Tunggu sebentar lalu coba lagi.");
+  const { req, res } = ctx;
   const row = await loadPublic(slug);
-  const deviceId = deviceIdOf(body);
-  const submission = await latestSubmission(row.id, deviceId);
+  const participantId = await requireParticipantId(req);
+  const submission = await latestSubmission(row.id, participantId);
   if (!submission) throw new HttpError(404, "Sesi pengerjaan tidak ditemukan.");
   if (submission.status !== "done") throw new HttpError(409, "Jawaban belum dikumpulkan.");
 
@@ -1510,15 +1506,16 @@ async function publicRoutes(ctx: Ctx) {
   const action = segs[2];
 
   if (!action && method === "GET") {
-    assertIpRateLimit(ctx, "public-info", 120);
+    await assertIpRateLimit(ctx, "public-info", 120);
     const row = await loadPublic(slug);
+    await ensureParticipantId(req, res, ctx.secure);
     return json(res, 200, { exam: publicExam(row), serverNow: new Date().toISOString() });
   }
 
   if (action === "start" && method === "POST") {
-    assertIpRateLimit(ctx, "public-start", 30);
+    await assertIpRateLimit(ctx, "public-start", 30);
     const row = await loadPublic(slug);
-    const deviceId = deviceIdOf(body);
+    const participantId = await ensureParticipantId(req, res, ctx.secure);
     const reply = (submission: Record<string, any>) =>
       json(res, 200, {
         exam: publicExam(row),
@@ -1526,7 +1523,7 @@ async function publicRoutes(ctx: Ctx) {
         serverNow: new Date().toISOString(),
       });
 
-    const latest = await latestSubmission(row.id, deviceId);
+    const latest = await latestSubmission(row.id, participantId);
 
     if (latest) {
       if (latest.status === "working") {
@@ -1540,9 +1537,9 @@ async function publicRoutes(ctx: Ctx) {
         const inserted = await q(
           `INSERT INTO submissions (exam_id, student_name, device_id, ip_masked, attempt) VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (exam_id, device_id, attempt) DO NOTHING RETURNING *`,
-          [row.id, studentName, deviceId, maskIp(getIp(req)), nextAttempt],
+          [row.id, studentName, participantId, maskIp(getIp(req)), nextAttempt],
         );
-        const next = inserted[0] ?? (await latestSubmission(row.id, deviceId));
+        const next = inserted[0] ?? (await latestSubmission(row.id, participantId));
         if (!next) throw new HttpError(500, "Gagal menyiapkan percobaan ulang. Silakan coba lagi.");
         return reply(next as Record<string, any>);
       }
@@ -1556,9 +1553,9 @@ async function publicRoutes(ctx: Ctx) {
     const inserted = await q(
       `INSERT INTO submissions (exam_id, student_name, device_id, ip_masked) VALUES ($1, $2, $3, $4)
        ON CONFLICT (exam_id, device_id, attempt) DO NOTHING RETURNING *`,
-      [row.id, name, deviceId, maskIp(getIp(req))],
+      [row.id, name, participantId, maskIp(getIp(req))],
     );
-    const created = inserted[0] ?? (await latestSubmission(row.id, deviceId));
+    const created = inserted[0] ?? (await latestSubmission(row.id, participantId));
     if (!created) throw new HttpError(500, "Gagal memulai sesi ulangan. Silakan coba lagi.");
     return reply(created as Record<string, any>);
   }
@@ -1567,8 +1564,8 @@ async function publicRoutes(ctx: Ctx) {
 
   if ((action === "save" || action === "submit") && method === "POST") {
     const row = await loadPublic(slug);
-    const deviceId = deviceIdOf(body);
-    const submission = await latestSubmission(row.id, deviceId);
+    const participantId = await requireParticipantId(req);
+    const submission = await latestSubmission(row.id, participantId);
     if (!submission) throw new HttpError(404, "Sesi pengerjaan tidak ditemukan.");
     const questions = hydrateQuestions(row.questions);
 
@@ -1578,10 +1575,12 @@ async function publicRoutes(ctx: Ctx) {
     }
 
     const incoming = sanitizeAnswers(body.answers, questions);
-    const deadline = new Date(submission.started_at).getTime() + Number(row.duration_min) * 60_000 + 90_000;
+    const examEndMs = new Date(submission.started_at).getTime() + Number(row.duration_min) * 60_000;
+    const deadline = examEndMs + 90_000;
+    const timerExpired = Date.now() >= examEndMs - 5_000;
 
     if (action === "save") {
-      assertIpRateLimit(ctx, "public-save", 90);
+      await assertIpRateLimit(ctx, "public-save", 90);
       if (Date.now() > deadline) {
         throw new HttpError(409, "Waktu pengerjaan sudah habis. Silakan kumpulkan jawaban.");
       }
@@ -1592,10 +1591,19 @@ async function publicRoutes(ctx: Ctx) {
       return json(res, 200, { ok: true, serverNow: new Date().toISOString() });
     }
 
-    assertIpRateLimit(ctx, "public-submit", 20);
+    await assertIpRateLimit(ctx, "public-submit", 20);
 
     // Submit: jawaban terakhir dari klien hanya dipakai bila masih dalam batas waktu (+90 detik toleransi).
     const answers = Date.now() <= deadline ? incoming : sanitizeAnswers(submission.answers, questions);
+    if (!timerExpired) {
+      const unanswered = getUnansweredQuestionIds(questions, answers);
+      if (unanswered.length > 0) {
+        throw new HttpError(
+          400,
+          `Semua soal wajib dijawab sebelum mengumpulkan (${unanswered.length} soal belum dijawab lengkap).`,
+        );
+      }
+    }
     const result = gradeSubmission(questions, answers);
     const updated = await q(
       `UPDATE submissions SET answers = $1::jsonb, grades = COALESCE(grades, '{}'::jsonb), score = $2, correct = $3, total = $4, pending = $5,
@@ -1603,7 +1611,7 @@ async function publicRoutes(ctx: Ctx) {
        WHERE id = $6 AND status = 'working' RETURNING *`,
       [JSON.stringify(answers), result.score, result.correct, result.total, result.pending, submission.id],
     );
-    let final = updated[0] ?? (await latestSubmission(row.id, deviceId));
+    let final = updated[0] ?? (await latestSubmission(row.id, participantId));
     if (final && result.pending > 0 && geminiApiKey()) {
       try {
         const graded = await gradeSubmissionRowWithAi(questions, final as Record<string, any>, { budgetMs: 8_500 });

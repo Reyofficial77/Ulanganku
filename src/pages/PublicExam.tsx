@@ -5,28 +5,14 @@ import MarkdownContent, { FractionText } from "../components/MarkdownContent";
 import { Modal, Spinner } from "../components/ui";
 import WrongQuestionsReview from "../components/WrongQuestionsReview";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
-import { getFormatLabel } from "../lib/questions";
+import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
 import { formatClock } from "../lib/format";
-import { uid, useTitle } from "../lib/hooks";
+import { useTitle } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
 import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
 import NotFound from "./NotFound";
 
 type Phase = "loading" | "notfound" | "closed" | "intro" | "exam" | "result" | "error";
-
-function getDeviceId() {
-  const key = "ulanganku_device_id";
-  try {
-    let value = localStorage.getItem(key);
-    if (!value || !/^[A-Za-z0-9_-]{8,64}$/.test(value)) {
-      value = uid() + uid();
-      localStorage.setItem(key, value);
-    }
-    return value;
-  } catch {
-    return uid() + uid();
-  }
-}
 
 export function seededShuffle<T>(items: T[], seed: string) {
   let h = 1779033703 ^ seed.length;
@@ -55,7 +41,6 @@ export default function PublicExam({ slug }: { slug: string }) {
   const [submission, setSubmission] = useState<PublicSubmission | null>(null);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const deviceId = useMemo(getDeviceId, []);
   const updateSubmission = useCallback((next: PublicSubmission) => setSubmission(next), []);
 
   const brand = exam?.brand ?? null;
@@ -106,7 +91,7 @@ export default function PublicExam({ slug }: { slug: string }) {
         try {
           const started = await api<{ exam: PublicExamData; submission: PublicSubmission; serverNow: string }>(
             `/public/${encodeURIComponent(slug)}/start`,
-            { body: { deviceId } },
+            { body: {} },
           );
           if (active) applyStart(started);
         } catch (err) {
@@ -128,7 +113,7 @@ export default function PublicExam({ slug }: { slug: string }) {
     return () => {
       active = false;
     };
-  }, [slug, deviceId, applyStart]);
+  }, [slug, applyStart]);
 
   if (phase === "notfound") {
     return <NotFound title={t("Ulangan tidak ditemukan", "Exam not found")} text={t("Tautan ini tidak aktif atau sudah dihapus oleh guru. Periksa kembali tautan yang kamu terima.", "This link is inactive or was deleted by the teacher. Please check the link you received.")} />;
@@ -169,7 +154,7 @@ export default function PublicExam({ slug }: { slug: string }) {
             onStart={async (name) => {
               const started = await api<{ exam: PublicExamData; submission: PublicSubmission; serverNow: string }>(
                 `/public/${encodeURIComponent(slug)}/start`,
-                { body: { deviceId, name } },
+                { body: { name } },
               );
               applyStart(started);
             }}
@@ -182,7 +167,6 @@ export default function PublicExam({ slug }: { slug: string }) {
             slug={slug}
             exam={exam}
             submission={submission}
-            deviceId={deviceId}
             offset={offset}
             onDone={(done) => {
               setSubmission(done);
@@ -195,14 +179,13 @@ export default function PublicExam({ slug }: { slug: string }) {
         {phase === "result" && exam && submission && (
           <Result
             slug={slug}
-            deviceId={deviceId}
             exam={exam}
             submission={submission}
             onSubmissionUpdate={updateSubmission}
             onRetake={async () => {
               const started = await api<{ exam: PublicExamData; submission: PublicSubmission; serverNow: string }>(
                 `/public/${encodeURIComponent(slug)}/start`,
-                { body: { deviceId, retake: true } },
+                { body: { retake: true } },
               );
               applyStart(started);
               window.scrollTo(0, 0);
@@ -273,6 +256,7 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
 
       <ul className="rules">
         <li>{t("Waktu berjalan sejak kamu menekan tombol mulai.", "The timer starts as soon as you press Start.")}</li>
+        <li>{t("Semua soal wajib dijawab sebelum mengumpulkan jawaban.", "All questions must be answered before submitting.")}</li>
         <li>{t("Jawaban tersimpan otomatis. Jika terputus, buka tautan ini lagi dari perangkat yang sama.", "Answers are auto-saved. If disconnected, reopen this link on the same device.")}</li>
         <li>
           {exam.allowRetake
@@ -296,14 +280,12 @@ function Runner({
   slug,
   exam,
   submission,
-  deviceId,
   offset,
   onDone,
 }: {
   slug: string;
   exam: PublicExamData;
   submission: PublicSubmission;
-  deviceId: string;
   offset: number;
   onDone: (submission: PublicSubmission) => void;
 }) {
@@ -312,6 +294,7 @@ function Runner({
   const [remaining, setRemaining] = useState(() => secondsLeft());
   const [saveState, setSaveState] = useState<"saved" | "saving" | "offline">("saved");
   const [confirming, setConfirming] = useState(false);
+  const [showMissing, setShowMissing] = useState(false);
   const [leaveWarning, setLeaveWarning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -341,7 +324,7 @@ function Runner({
     setSaveState("saving");
     dirty.current = false;
     try {
-      await api(`/public/${encodeURIComponent(slug)}/save`, { body: { deviceId, answers: answersRef.current } });
+      await api(`/public/${encodeURIComponent(slug)}/save`, { body: { answers: answersRef.current } });
       setSaveState(dirty.current ? "saving" : "saved");
     } catch (err) {
       if ((err as ApiError).status === 409) {
@@ -352,7 +335,7 @@ function Runner({
       dirty.current = true;
       setSaveState("offline");
     }
-  }, [slug, deviceId]);
+  }, [slug]);
 
   const flushSave = useCallback(() => {
     if (finished.current || saveStoppedRef.current || !dirty.current) return;
@@ -361,14 +344,14 @@ function Runner({
       void fetch(`/api/public/${encodeURIComponent(slug)}/save`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId, answers: answersRef.current }),
+        body: JSON.stringify({ answers: answersRef.current }),
         credentials: "same-origin",
         keepalive: true,
       });
     } catch {
       dirty.current = true;
     }
-  }, [slug, deviceId]);
+  }, [slug]);
 
   const finish = useCallback(async () => {
     if (finished.current || submittingRef.current) return;
@@ -377,7 +360,7 @@ function Runner({
     setSubmitError(null);
     try {
       const result = await api<{ submission: PublicSubmission }>(`/public/${encodeURIComponent(slug)}/submit`, {
-        body: { deviceId, answers: answersRef.current },
+        body: { answers: answersRef.current },
       });
       finished.current = true;
       if (window.history.state?.ulangankuExamGuard === submission.id) {
@@ -389,7 +372,7 @@ function Runner({
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [slug, deviceId, submission.id, onDone]);
+  }, [slug, submission.id, onDone]);
   finishRef.current = finish;
 
   // Timer.
@@ -482,9 +465,33 @@ function Runner({
     setSaveState("saving");
   }
 
-  const answered = questions.filter((q) => answers[q.id] !== undefined).length;
-  const unanswered = questions.length - answered;
+  const unansweredIndices = useMemo(
+    () =>
+      questions.reduce<number[]>((acc, question, idx) => {
+        if (!isPublicQuestionAnswered(question, answers[question.id])) acc.push(idx);
+        return acc;
+      }, []),
+    [questions, answers],
+  );
+  const unanswered = unansweredIndices.length;
+  const answered = questions.length - unanswered;
   const urgent = remaining <= 60 && !timeUp;
+
+  useEffect(() => {
+    if (showMissing && unanswered === 0) setShowMissing(false);
+  }, [showMissing, unanswered]);
+
+  function requestConfirm() {
+    if (unanswered > 0 && !timeUp) {
+      setShowMissing(true);
+      const firstId = questions[unansweredIndices[0]]?.id;
+      if (firstId) {
+        document.getElementById(`sq-${firstId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+    setConfirming(true);
+  }
 
   return (
     <>
@@ -514,34 +521,51 @@ function Runner({
       )}
 
       <div className="student-questions">
-        {questions.map((question, index) => (
-          <fieldset className="student-question" key={question.id} disabled={timeUp || submitting}>
-            <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
-            <div className="sq-head">
-              <span className="question-number">{index + 1}</span>
-              <span className="sq-meta">
-                {getFormatLabel(question.format)}
-                {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
-              </span>
-            </div>
-            {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
-            {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
-            <div className="question-text"><MarkdownContent content={question.text} disableLinks /></div>
-            <AnswerInput
-              question={question}
-              disabled={timeUp || submitting}
-              value={answers[question.id]}
-              onChange={(value) => choose(question.id, value)}
-            />
-          </fieldset>
-        ))}
+        {questions.map((question, index) => {
+          const isAnswered = isPublicQuestionAnswered(question, answers[question.id]);
+          const missing = showMissing && !isAnswered && !timeUp;
+          return (
+            <fieldset className={`student-question${missing ? " student-question-missing" : ""}`} id={`sq-${question.id}`} key={question.id} disabled={timeUp || submitting}>
+              <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
+              <div className="sq-head">
+                <span className="question-number">{index + 1}</span>
+                <span className="sq-meta">
+                  {getFormatLabel(question.format)}
+                  {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
+                </span>
+                {missing && <span className="sq-required">{t("Wajib dijawab", "Required")}</span>}
+              </div>
+              {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
+              {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
+              <div className="question-text"><MarkdownContent content={question.text} disableLinks /></div>
+              <AnswerInput
+                question={question}
+                disabled={timeUp || submitting}
+                value={answers[question.id]}
+                onChange={(value) => choose(question.id, value)}
+              />
+            </fieldset>
+          );
+        })}
       </div>
+
+      {showMissing && unanswered > 0 && !timeUp && (
+        <div className="notice notice-danger" role="alert">
+          <Icon name="alert" size={16} />
+          <span>
+            {t(
+              `Semua soal wajib dijawab sebelum mengumpulkan. Masih ada ${unanswered} soal belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+              `All questions must be answered before submitting. ${unanswered} question(s) still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+            )}
+          </span>
+        </div>
+      )}
 
       <div className="runner-footer">
         <span className="muted">
           {saveState === "saving" ? t("Menyimpan...", "Saving...") : saveState === "offline" ? t("Gagal menyimpan", "Save failed") : t("Jawaban tersimpan", "Answers saved")}
         </span>
-        <button type="button" className="btn btn-primary btn-lg" onClick={() => setConfirming(true)} disabled={timeUp || submitting}>
+        <button type="button" className="btn btn-primary btn-lg" onClick={requestConfirm} disabled={timeUp || submitting}>
           {t("Kumpulkan jawaban", "Submit answers")}
         </button>
       </div>
@@ -559,7 +583,7 @@ function Runner({
           footer={
             <>
               <button type="button" className="btn btn-outline" onClick={() => setConfirming(false)} disabled={submitting}>{t("Kembali", "Back")}</button>
-              <button type="button" className="btn btn-primary" onClick={finish} disabled={submitting}>{submitting ? t("Mengumpulkan...", "Submitting...") : t("Ya, kumpulkan", "Yes, submit")}</button>
+              <button type="button" className="btn btn-primary" onClick={finish} disabled={submitting || (!timeUp && unanswered > 0)}>{submitting ? t("Mengumpulkan...", "Submitting...") : t("Ya, kumpulkan", "Yes, submit")}</button>
             </>
           }
         >
@@ -747,9 +771,8 @@ export function AnswerInput({
   );
 }
 
-function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake }: {
+function Result({ slug, exam, submission, onSubmissionUpdate, onRetake }: {
   slug: string;
-  deviceId: string;
   exam: PublicExamData;
   submission: PublicSubmission;
   onSubmissionUpdate: (submission: PublicSubmission) => void;
@@ -779,7 +802,7 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
       for (let batch = 0; batch < 80 && (current.result?.pending ?? 0) > 0; batch += 1) {
         const response = await api<{ submission: PublicSubmission; processed: number; model: string }>(
           `/public/${encodeURIComponent(slug)}/grade-ai`,
-          { body: { deviceId } },
+          { body: {} },
         );
         current = response.submission;
         onSubmissionUpdate(current);
@@ -794,7 +817,7 @@ function Result({ slug, deviceId, exam, submission, onSubmissionUpdate, onRetake
       gradingLock.current = false;
       setGrading(false);
     }
-  }, [deviceId, onSubmissionUpdate, slug, submission, t]);
+  }, [onSubmissionUpdate, slug, submission, t]);
 
   useEffect(() => {
     autoAttempted.current = false;
