@@ -12,14 +12,16 @@ export function Modal({
   footer,
   icon = "link",
   wide = false,
+  danger = false,
 }: {
   title: string;
   description?: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  icon?: "link" | "alert" | "trash" | "check" | "file" | "edit" | "image" | "help" | "settings";
+  icon?: "link" | "alert" | "trash" | "check" | "file" | "edit" | "image" | "help" | "settings" | "ban";
   wide?: boolean;
+  danger?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -93,7 +95,7 @@ export function Modal({
       >
         <div className="modal-header">
           <div className="modal-title">
-            <div className="modal-icon"><Icon name={icon} size={18} /></div>
+            <div className={danger || icon === "ban" ? "modal-icon modal-icon-danger" : "modal-icon"}><Icon name={icon} size={18} /></div>
             <div>
               <h2 id={titleId}>{title}</h2>
               {description && <p id={descId}>{description}</p>}

@@ -3,7 +3,7 @@ import { Icon } from "../../components/Icon";
 import MarkdownContent, { FractionText } from "../../components/MarkdownContent";
 import { Modal, Spinner } from "../../components/ui";
 import { api, type SubmissionDetail } from "../../lib/api";
-import { formatNumber } from "../../lib/format";
+import { formatBanDuration, formatNumber } from "../../lib/format";
 import { usePreferences } from "../../lib/preferences";
 import { getFormatLabel } from "../../lib/questions";
 
@@ -157,6 +157,16 @@ export default function SubmissionModal({
         <div className="notice" role="status">
           <Icon name="sparkle" size={16} />
           <span>{t("Model", "Model")} <code>gemini-3.5-flash-lite</code> {t(`sedang menilai ${data.submission.pending} jawaban terbuka...`, `is grading ${data.submission.pending} open-ended answer(s)...`)}</span>
+        </div>
+      )}
+      {data && data.submission.status === "terminated" && (
+        <div className="notice notice-danger" role="status">
+          <Icon name="ban" size={16} />
+          <span>
+            <b>{t("Sesi murid ini sedang diputus", "This student's session is terminated")}</b>
+            {data.submission.banMinutes ? ` (${formatBanDuration(data.submission.banMinutes)})` : ""}
+            {data.submission.terminationReason ? ` — ${t("Alasan:", "Reason:")} ${data.submission.terminationReason}` : ""}
+          </span>
         </div>
       )}
       {data && !canGrade && hasEssay && (

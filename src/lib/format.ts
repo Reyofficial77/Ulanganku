@@ -42,6 +42,18 @@ export function formatClock(totalSeconds: number) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+export function formatBanDuration(minutes: number) {
+  const total = Math.max(1, Math.round(minutes));
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const mins = total % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} ${tr("hari", "d")}`);
+  if (hours > 0) parts.push(`${hours} ${tr("jam", "h")}`);
+  if (mins > 0 || parts.length === 0) parts.push(`${mins} ${tr("menit", "min")}`);
+  return parts.join(" ");
+}
+
 export const initials = (name: string) =>
   name
     .split(/\s+/)

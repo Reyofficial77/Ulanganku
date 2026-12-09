@@ -65,6 +65,10 @@ const SCHEMA = [
   `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS attempt INT NOT NULL DEFAULT 1`,
   `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS grades JSONB NOT NULL DEFAULT '{}'::jsonb`,
   `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS pending INT NOT NULL DEFAULT 0`,
+  `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS terminated_at TIMESTAMPTZ`,
+  `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS termination_reason TEXT`,
+  `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS banned_until TIMESTAMPTZ`,
+  `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS ban_minutes INT`,
   `DO $$
    DECLARE r record;
    BEGIN
@@ -246,7 +250,7 @@ const SCHEMA = [
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {

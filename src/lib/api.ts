@@ -81,7 +81,7 @@ export type DashboardData = {
     examTitle: string;
     studentName: string;
     attempt: number;
-    status: "working" | "done";
+    status: "working" | "done" | "terminated";
     score: number | null;
     at: string;
   }[];
@@ -117,7 +117,7 @@ export type ResultsData = {
     id: string;
     studentName: string;
     attempt: number;
-    state: "done" | "working" | "disconnected";
+    state: "done" | "working" | "disconnected" | "terminated";
     score: number | null;
     correct: number;
     total: number;
@@ -126,6 +126,10 @@ export type ResultsData = {
     seconds: number;
     startedAt: string;
     lastActivity: string | null;
+    terminatedAt: string | null;
+    terminationReason: string | null;
+    bannedUntil: string | null;
+    banMinutes: number | null;
   }[];
   serverNow: string;
 };
@@ -188,12 +192,18 @@ export type WrongQuestionReview = {
 
 export type PublicSubmission = {
   id: string;
-  status: "working" | "done";
+  status: "working" | "done" | "terminated";
   attempt: number;
   startedAt: string;
   answers: Answers;
   canRetake: boolean;
   attemptsLeft: number | null;
+  termination: {
+    reason: string;
+    terminatedAt: string | null;
+    bannedUntil: string | null;
+    banMinutes: number;
+  } | null;
   result: {
     showScore: boolean;
     showWrongQuestions: boolean;
@@ -216,7 +226,7 @@ export type SubmissionDetail = {
     id: string;
     studentName: string;
     attempt: number;
-    status: "working" | "done";
+    status: "working" | "done" | "terminated";
     score: number;
     earned: number;
     maxPoints: number;
@@ -224,6 +234,10 @@ export type SubmissionDetail = {
     answers: Answers;
     grades: Record<string, number>;
     detail: Record<string, QuestionResult>;
+    terminatedAt: string | null;
+    terminationReason: string | null;
+    bannedUntil: string | null;
+    banMinutes: number | null;
   };
   questions: Question[];
 };
@@ -234,6 +248,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public data?: any,
   ) {
     super(message);
   }
@@ -266,7 +281,7 @@ export async function api<T>(
   }
   if (!response.ok) {
     const base = data?.error ?? tr(`Server tidak merespons dengan benar (HTTP ${response.status}).`, `Server did not respond properly (HTTP ${response.status}).`);
-    throw new ApiError(response.status, data?.detail ? `${base} (${data.detail})` : base);
+    throw new ApiError(response.status, data?.detail ? `${base} (${data.detail})` : base, data);
   }
   if (data === null) throw new ApiError(502, tr("Server API tidak merespons dengan benar.", "API server did not respond properly."));
   return data as T;

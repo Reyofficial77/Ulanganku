@@ -211,7 +211,11 @@ export default function Home({ name }: { name: string }) {
                       <Avatar name={item.studentName} size={32} />
                       <p>
                         <strong>{item.studentName}</strong>{" "}
-                        {item.status === "done" ? `${t("menyelesaikan", "completed")} ${item.examTitle}` : `${t("sedang mengerjakan", "working on")} ${item.examTitle}`}
+                        {item.status === "done"
+                          ? `${t("menyelesaikan", "completed")} ${item.examTitle}`
+                          : item.status === "terminated"
+                            ? `${t("sesinya diputus pada", "had session terminated in")} ${item.examTitle}`
+                            : `${t("sedang mengerjakan", "working on")} ${item.examTitle}`}
                         {item.status === "done" && item.score !== null && <b className="score-inline"> · {t("nilai", "score")} {formatNumber(item.score)}</b>}
                         <span>{timeAgo(item.at, now)}</span>
                       </p>

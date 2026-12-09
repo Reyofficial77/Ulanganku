@@ -531,6 +531,8 @@ async function route(ctx: Ctx) {
     } else if (c === "submissions" && d) {
       if (segs[4] === "grade" && method === "PUT") return gradeEssays(ctx, b, d, user.id);
       if (segs[4] === "grade-ai" && method === "POST") return gradeSubmissionAi(ctx, b, d, user.id);
+      if (segs[4] === "terminate" && method === "POST") return terminateSubmission(ctx, b, d, user.id);
+      if (segs[4] === "unban" && method === "POST") return unbanSubmission(ctx, b, d, user.id);
       if (!segs[4] && method === "GET") return submissionDetail(ctx, b, d, user.id);
     }
   }
@@ -872,7 +874,7 @@ async function dashboard(ctx: Ctx, userId: string) {
       examTitle: row.title,
       studentName: row.student_name,
       attempt: Number(row.attempt),
-      status: row.status as "working" | "done",
+      status: row.status as "working" | "done" | "terminated",
       score: num(row.score),
       at: row.status === "done" ? row.submitted_at ?? row.last_activity : row.last_activity,
     })),
@@ -1136,8 +1138,9 @@ async function publishExam(ctx: Ctx, id: string, userId: string) {
 
 /* --------------------------------- Hasil -------------------------------- */
 
-function submissionState(row: Record<string, any>): "done" | "working" | "disconnected" {
+function submissionState(row: Record<string, any>): "done" | "working" | "disconnected" | "terminated" {
   if (row.status === "done") return "done";
+  if (row.status === "terminated") return "terminated";
   const idle = Date.now() - new Date(row.last_activity).getTime();
   return idle > DISCONNECT_AFTER_MS ? "disconnected" : "working";
 }
@@ -1146,7 +1149,7 @@ async function results(ctx: Ctx, id: string, userId: string) {
   const exam = await loadExam(id, userId);
   const rows = await q(
     `SELECT id, student_name, device_id, attempt, status, score, correct, total, pending, answers, grades,
-            started_at, submitted_at, last_activity
+            started_at, submitted_at, last_activity, terminated_at, termination_reason, banned_until, ban_minutes
      FROM submissions WHERE exam_id = $1
      ORDER BY (status = 'done') DESC, score DESC NULLS LAST, started_at ASC`,
     [id],
@@ -1177,6 +1180,10 @@ async function results(ctx: Ctx, id: string, userId: string) {
       seconds,
       startedAt: row.started_at,
       lastActivity: row.status === "done" ? row.submitted_at : row.last_activity,
+      terminatedAt: row.terminated_at ?? null,
+      terminationReason: row.termination_reason ? String(row.termination_reason) : null,
+      bannedUntil: row.banned_until ?? null,
+      banMinutes: row.ban_minutes !== null && row.ban_minutes !== undefined ? Number(row.ban_minutes) : null,
     };
   });
 
@@ -1272,7 +1279,7 @@ function detailPayload(exam: Awaited<ReturnType<typeof loadExam>>, row: Record<s
       id: row.id as string,
       studentName: row.student_name as string,
       attempt: Number(row.attempt),
-      status: row.status as "working" | "done",
+      status: row.status as "working" | "done" | "terminated",
       score: result.score,
       earned: result.earned,
       maxPoints: result.max,
@@ -1280,6 +1287,10 @@ function detailPayload(exam: Awaited<ReturnType<typeof loadExam>>, row: Record<s
       answers,
       grades,
       detail: result.detail,
+      terminatedAt: row.terminated_at ?? null,
+      terminationReason: row.termination_reason ? String(row.termination_reason) : null,
+      bannedUntil: row.banned_until ?? null,
+      banMinutes: row.ban_minutes !== null && row.ban_minutes !== undefined ? Number(row.ban_minutes) : null,
     },
     questions: exam.questions,
   };
@@ -1368,6 +1379,81 @@ async function gradeExamAi(ctx: Ctx, examId: string, userId: string) {
   });
 }
 
+async function terminateSubmission(ctx: Ctx, examId: string, submissionId: string, userId: string) {
+  const { row } = await loadSubmission(examId, submissionId, userId);
+  if (row.status === "done") {
+    throw new HttpError(409, "Sesi murid ini sudah selesai dan tidak bisa diputus.");
+  }
+
+  const reason = String(ctx.body.reason ?? "").trim().slice(0, 300);
+  if (reason.length < 3) {
+    throw new HttpError(400, "Alasan pemutusan sesi wajib diisi (minimal 3 karakter).");
+  }
+
+  const banMinutes = Number(ctx.body.banMinutes);
+  if (!Number.isInteger(banMinutes) || banMinutes < 1 || banMinutes > 10080) {
+    throw new HttpError(400, "Waktu ban harus berupa angka bulat antara 1 sampai 10.080 menit.");
+  }
+
+  const updated = await q(
+    `UPDATE submissions
+        SET status = 'terminated',
+            terminated_at = now(),
+            termination_reason = $1,
+            ban_minutes = $2,
+            banned_until = now() + ($2::int * interval '1 minute'),
+            last_activity = now()
+      WHERE id = $3 AND exam_id = $4 AND status <> 'done'
+      RETURNING *`,
+    [reason, banMinutes, submissionId, examId],
+  );
+  if (!updated[0]) {
+    throw new HttpError(409, "Sesi murid ini sudah selesai dan tidak bisa diputus.");
+  }
+
+  return json(ctx.res, 200, {
+    ok: true,
+    submission: {
+      id: updated[0].id as string,
+      status: updated[0].status as string,
+      terminatedAt: updated[0].terminated_at,
+      terminationReason: updated[0].termination_reason as string,
+      banMinutes: Number(updated[0].ban_minutes),
+      bannedUntil: updated[0].banned_until,
+    },
+    serverNow: new Date().toISOString(),
+  });
+}
+
+async function unbanSubmission(ctx: Ctx, examId: string, submissionId: string, userId: string) {
+  const { row } = await loadSubmission(examId, submissionId, userId);
+  if (row.status !== "terminated") {
+    throw new HttpError(409, "Sesi murid ini tidak sedang diputus.");
+  }
+
+  const updated = await q(
+    `UPDATE submissions
+        SET status = 'working',
+            banned_until = NULL,
+            last_activity = now()
+      WHERE id = $1 AND exam_id = $2 AND status = 'terminated'
+      RETURNING *`,
+    [submissionId, examId],
+  );
+  if (!updated[0]) {
+    throw new HttpError(409, "Sesi murid ini tidak sedang diputus.");
+  }
+
+  return json(ctx.res, 200, {
+    ok: true,
+    submission: {
+      id: updated[0].id as string,
+      status: updated[0].status as string,
+    },
+    serverNow: new Date().toISOString(),
+  });
+}
+
 /* ------------------------- Halaman publik (murid) ------------------------ */
 
 function publicExam(row: Record<string, any>) {
@@ -1436,6 +1522,7 @@ function canRetake(exam: Record<string, any>, latest: Record<string, any>) {
 
 function submissionPayload(row: Record<string, any>, exam: Record<string, any>) {
   const done = row.status === "done";
+  const terminated = row.status === "terminated";
   const max = Number(exam.max_attempts ?? 0);
   const showScore = Boolean(exam.show_score);
   const showWrongQuestions = Boolean(exam.show_wrong_questions);
@@ -1454,12 +1541,20 @@ function submissionPayload(row: Record<string, any>, exam: Record<string, any>) 
       : null;
   return {
     id: row.id as string,
-    status: row.status as "working" | "done",
+    status: row.status as "working" | "done" | "terminated",
     attempt: Number(row.attempt),
     startedAt: row.started_at,
-    answers,
+    answers: terminated ? {} : answers,
     canRetake: done && canRetake(exam, row),
     attemptsLeft: exam.allow_retake && max > 0 ? Math.max(0, max - Number(row.attempt)) : null,
+    termination: terminated
+      ? {
+          reason: String(row.termination_reason ?? ""),
+          terminatedAt: row.terminated_at ?? null,
+          bannedUntil: row.banned_until ?? null,
+          banMinutes: Number(row.ban_minutes ?? 0),
+        }
+      : null,
     result: done
       ? {
           showScore,
@@ -1513,6 +1608,19 @@ async function publicRoutes(ctx: Ctx) {
     return json(res, 200, { exam: publicExam(row), serverNow: new Date().toISOString() });
   }
 
+  if (action === "status" && method === "GET") {
+    const row = await loadPublic(slug);
+    const participantId = await requireParticipantId(req);
+    await assertDistributedRateLimit(ctx.res, "public-status", participantId, 30);
+    const latest = await latestSubmission(row.id, participantId);
+    if (!latest) throw new HttpError(404, "Sesi pengerjaan tidak ditemukan.");
+    return json(res, 200, {
+      exam: publicExam(row),
+      submission: submissionPayload(latest, row),
+      serverNow: new Date().toISOString(),
+    });
+  }
+
   if (action === "start" && method === "POST") {
     await assertIpRateLimit(ctx, "public-start", 30);
     const row = await loadPublic(slug);
@@ -1527,11 +1635,40 @@ async function publicRoutes(ctx: Ctx) {
     const latest = await latestSubmission(row.id, participantId);
 
     if (latest) {
+      if (latest.status === "terminated") {
+        const bannedUntilMs = latest.banned_until ? new Date(latest.banned_until).getTime() : 0;
+        const isStillBanned = bannedUntilMs > Date.now();
+        if (isStillBanned) {
+          if (body.resume === true || body.retake === true) {
+            throw new HttpError(403, "Sesi masih dalam masa ban. Tunggu hingga masa ban berakhir.");
+          }
+          return reply(latest);
+        }
+        if (body.resume === true) {
+          if (row.status !== "published") throw new HttpError(403, "Ulangan ini sudah ditutup.");
+          const resumed = await q(
+            `UPDATE submissions
+                SET status = 'working', last_activity = now()
+              WHERE id = $1 AND status = 'terminated' AND (banned_until IS NULL OR banned_until <= now())
+              RETURNING *`,
+            [latest.id],
+          );
+          return reply((resumed[0] as Record<string, any> | undefined) ?? latest);
+        }
+        return reply(latest);
+      }
       if (latest.status === "working") {
         await q("UPDATE submissions SET last_activity = now() WHERE id = $1", [latest.id]);
         return reply(latest);
       }
       if (body.retake === true) {
+        const activeBan = await q(
+          "SELECT 1 FROM submissions WHERE exam_id = $1 AND device_id = $2 AND status = 'terminated' AND banned_until > now() LIMIT 1",
+          [row.id, participantId],
+        );
+        if (activeBan[0]) {
+          throw new HttpError(403, "Sesi masih dalam masa ban. Tunggu hingga masa ban berakhir.");
+        }
         if (!canRetake(row, latest)) throw new HttpError(403, "Kamu tidak bisa mengulang ulangan ini lagi.");
         const nextAttempt = Math.max(1, Number(latest.attempt) || 1) + 1;
         const studentName = sanitizeStoredStudentName(latest.student_name);
@@ -1570,6 +1707,18 @@ async function publicRoutes(ctx: Ctx) {
     if (!submission) throw new HttpError(404, "Sesi pengerjaan tidak ditemukan.");
     const questions = hydrateQuestions(row.questions);
 
+    const replyTerminated = (sub: Record<string, any>) =>
+      json(res, 403, {
+        error: "Sesi ulanganmu telah diputus oleh guru.",
+        code: "SESSION_TERMINATED",
+        submission: submissionPayload(sub, row),
+        serverNow: new Date().toISOString(),
+      });
+
+    if (submission.status === "terminated") {
+      return replyTerminated(submission);
+    }
+
     if (submission.status === "done") {
       if (action === "save") throw new HttpError(409, "Ulangan sudah dikumpulkan.");
       return json(res, 200, { submission: submissionPayload(submission, row) });
@@ -1581,14 +1730,19 @@ async function publicRoutes(ctx: Ctx) {
     const timerExpired = Date.now() >= examEndMs - 5_000;
 
     if (action === "save") {
-      await assertIpRateLimit(ctx, "public-save", 90);
+      await assertDistributedRateLimit(ctx.res, "public-save", participantId, 60);
       if (Date.now() > deadline) {
         throw new HttpError(409, "Waktu pengerjaan sudah habis. Silakan kumpulkan jawaban.");
       }
-      await q("UPDATE submissions SET answers = $1::jsonb, last_activity = now() WHERE id = $2 AND status = 'working'", [
-        JSON.stringify(incoming),
-        submission.id,
-      ]);
+      const updatedSave = await q(
+        "UPDATE submissions SET answers = $1::jsonb, last_activity = now() WHERE id = $2 AND status = 'working' RETURNING id",
+        [JSON.stringify(incoming), submission.id],
+      );
+      if (!updatedSave[0]) {
+        const fresh = await latestSubmission(row.id, participantId);
+        if (fresh?.status === "terminated") return replyTerminated(fresh);
+        if (fresh?.status === "done") throw new HttpError(409, "Ulangan sudah dikumpulkan.");
+      }
       return json(res, 200, { ok: true, serverNow: new Date().toISOString() });
     }
 
@@ -1612,6 +1766,10 @@ async function publicRoutes(ctx: Ctx) {
        WHERE id = $6 AND status = 'working' RETURNING *`,
       [JSON.stringify(answers), result.score, result.correct, result.total, result.pending, submission.id],
     );
+    if (!updated[0]) {
+      const fresh = await latestSubmission(row.id, participantId);
+      if (fresh?.status === "terminated") return replyTerminated(fresh);
+    }
     let final = updated[0] ?? (await latestSubmission(row.id, participantId));
     if (final && result.pending > 0 && geminiApiKey()) {
       try {

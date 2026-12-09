@@ -6,13 +6,13 @@ import { Modal, Spinner } from "../components/ui";
 import WrongQuestionsReview from "../components/WrongQuestionsReview";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
 import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
-import { formatClock } from "../lib/format";
+import { formatBanDuration, formatClock } from "../lib/format";
 import { useTitle } from "../lib/hooks";
 import { computeBrandText, resolveTheme, usePreferences } from "../lib/preferences";
 import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
 import NotFound from "./NotFound";
 
-type Phase = "loading" | "notfound" | "closed" | "intro" | "exam" | "result" | "error";
+type Phase = "loading" | "notfound" | "closed" | "intro" | "exam" | "terminated" | "result" | "error";
 
 export function seededShuffle<T>(items: T[], seed: string) {
   let h = 1779033703 ^ seed.length;
@@ -80,7 +80,13 @@ export default function PublicExam({ slug }: { slug: string }) {
     setExam(data.exam);
     setSubmission(data.submission);
     setOffset(new Date(data.serverNow).getTime() - Date.now());
-    setPhase(data.submission.status === "done" ? "result" : "exam");
+    setPhase(
+      data.submission.status === "done"
+        ? "result"
+        : data.submission.status === "terminated"
+          ? "terminated"
+          : "exam",
+    );
   }, []);
 
   useEffect(() => {
@@ -175,6 +181,22 @@ export default function PublicExam({ slug }: { slug: string }) {
               setPhase("result");
               window.scrollTo(0, 0);
             }}
+            onTerminated={(terminatedSub, serverNow) => {
+              setSubmission(terminatedSub);
+              if (serverNow) setOffset(new Date(serverNow).getTime() - Date.now());
+              setPhase("terminated");
+              window.scrollTo(0, 0);
+            }}
+          />
+        )}
+
+        {phase === "terminated" && exam && submission && (
+          <TerminatedView
+            slug={slug}
+            exam={exam}
+            submission={submission}
+            offset={offset}
+            onResumed={applyStart}
           />
         )}
 
@@ -284,12 +306,14 @@ function Runner({
   submission,
   offset,
   onDone,
+  onTerminated,
 }: {
   slug: string;
   exam: PublicExamData;
   submission: PublicSubmission;
   offset: number;
   onDone: (submission: PublicSubmission) => void;
+  onTerminated: (submission: PublicSubmission, serverNow?: string) => void;
 }) {
   const { t } = usePreferences();
   const [answers, setAnswers] = useState<Answers>(submission.answers);
@@ -329,6 +353,15 @@ function Runner({
       await api(`/public/${encodeURIComponent(slug)}/save`, { body: { answers: answersRef.current } });
       setSaveState(dirty.current ? "saving" : "saved");
     } catch (err) {
+      if (err instanceof ApiError && err.data?.code === "SESSION_TERMINATED" && err.data?.submission) {
+        finished.current = true;
+        saveStoppedRef.current = true;
+        if (window.history.state?.ulangankuExamGuard === submission.id) {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search + window.location.hash);
+        }
+        onTerminated(err.data.submission as PublicSubmission, err.data.serverNow as string | undefined);
+        return;
+      }
       if ((err as ApiError).status === 409) {
         saveStoppedRef.current = true;
         void finishRef.current();
@@ -337,7 +370,7 @@ function Runner({
       dirty.current = true;
       setSaveState("offline");
     }
-  }, [slug]);
+  }, [onTerminated, slug, submission.id]);
 
   const flushSave = useCallback(() => {
     if (finished.current || saveStoppedRef.current || !dirty.current) return;
@@ -370,11 +403,20 @@ function Runner({
       }
       onDone(result.submission);
     } catch (err) {
+      if (err instanceof ApiError && err.data?.code === "SESSION_TERMINATED" && err.data?.submission) {
+        finished.current = true;
+        saveStoppedRef.current = true;
+        if (window.history.state?.ulangankuExamGuard === submission.id) {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search + window.location.hash);
+        }
+        onTerminated(err.data.submission as PublicSubmission, err.data.serverNow as string | undefined);
+        return;
+      }
       setSubmitError((err as Error).message);
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [slug, submission.id, onDone]);
+  }, [slug, submission.id, onDone, onTerminated]);
   finishRef.current = finish;
 
   // Timer.
@@ -392,7 +434,7 @@ function Runner({
   }, [answers, persist]);
 
   useEffect(() => {
-    const beat = window.setInterval(persist, 20_000);
+    const beat = window.setInterval(persist, 8_000);
     return () => window.clearInterval(beat);
   }, [persist]);
 
@@ -400,6 +442,7 @@ function Runner({
     const onPageHide = () => flushSave();
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushSave();
+      else if (document.visibilityState === "visible") void persist();
     };
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -407,7 +450,7 @@ function Runner({
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [flushSave]);
+  }, [flushSave, persist]);
 
   // Waktu habis: kumpulkan otomatis, ulangi (jeda 4 detik) bila gagal.
   const timeUp = remaining <= 0;
@@ -887,5 +930,126 @@ function Result({ slug, exam, submission, onSubmissionUpdate, onRetake }: {
         <WrongQuestionsReview items={result.wrongQuestions} questionOrder={questionOrder} />
       )}
     </>
+  );
+}
+
+function TerminatedView({
+  slug,
+  exam,
+  submission,
+  offset,
+  onResumed,
+}: {
+  slug: string;
+  exam: PublicExamData;
+  submission: PublicSubmission;
+  offset: number;
+  onResumed: (data: { exam: PublicExamData; submission: PublicSubmission; serverNow: string }) => void;
+}) {
+  const { t } = usePreferences();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const termination = submission.termination;
+  const bannedUntilMs = termination?.bannedUntil ? new Date(termination.bannedUntil).getTime() : 0;
+
+  const computeRemaining = useCallback(
+    () => Math.max(0, Math.ceil((bannedUntilMs - (Date.now() + offset)) / 1000)),
+    [bannedUntilMs, offset],
+  );
+  const [banRemaining, setBanRemaining] = useState<number>(() => computeRemaining());
+
+  useEffect(() => {
+    setBanRemaining(computeRemaining());
+    const timer = window.setInterval(() => setBanRemaining(computeRemaining()), 1000);
+    return () => window.clearInterval(timer);
+  }, [computeRemaining]);
+
+  useEffect(() => {
+    if (banRemaining <= 0) return;
+    let active = true;
+    const poll = window.setInterval(async () => {
+      try {
+        const res = await api<{ exam: PublicExamData; submission: PublicSubmission; serverNow: string }>(
+          `/public/${encodeURIComponent(slug)}/status`,
+        );
+        if (!active) return;
+        if (res.submission.status !== "terminated") {
+          onResumed(res);
+        } else if (
+          res.submission.termination?.bannedUntil !== submission.termination?.bannedUntil ||
+          res.submission.termination?.reason !== submission.termination?.reason
+        ) {
+          onResumed(res);
+        }
+      } catch {
+        // Abaikan gangguan sementara saat polling status ban.
+      }
+    }, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+    };
+  }, [banRemaining, onResumed, slug, submission.termination?.bannedUntil, submission.termination?.reason]);
+
+  async function resumeExam() {
+    setBusy(true);
+    setError(null);
+    try {
+      const started = await api<{ exam: PublicExamData; submission: PublicSubmission; serverNow: string }>(
+        `/public/${encodeURIComponent(slug)}/start`,
+        { body: { resume: true } },
+      );
+      onResumed(started);
+      window.scrollTo(0, 0);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="student-card center terminated-card">
+      <div className="empty-icon empty-icon-danger"><Icon name="ban" size={24} /></div>
+      <h1>{t("Sesi ulangan diputus oleh guru", "Exam session terminated by teacher")}</h1>
+      <p>{exam.title}</p>
+
+      <div className="terminated-reason-box">
+        <span>{t("Alasan pemutusan", "Termination reason")}</span>
+        <p>{termination?.reason || t("Pelanggaran tata tertib ulangan.", "Violation of exam rules.")}</p>
+      </div>
+
+      <div className="terminated-countdown-box">
+        {banRemaining > 0 ? (
+          <>
+            <span>{t("Sisa waktu ban", "Ban time remaining")}</span>
+            <strong className="terminated-timer" role="timer">{formatClock(banRemaining)}</strong>
+            <small>
+              {t(
+                `Kamu diblokir sementara selama ${formatBanDuration(termination?.banMinutes ?? 1)}. Halaman ini akan otomatis diperbarui jika guru mencabut ban lebih awal.`,
+                `You are temporarily banned for ${formatBanDuration(termination?.banMinutes ?? 1)}. This page updates automatically if the teacher lifts the ban early.`,
+              )}
+            </small>
+          </>
+        ) : (
+          <>
+            <strong>{t("Masa ban telah berakhir.", "The ban period has ended.")}</strong>
+            {exam.status === "published" ? (
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => void resumeExam()} disabled={busy}>
+                <Icon name="refresh" size={16} /> {busy ? t("Melanjutkan...", "Resuming...") : t("Lanjutkan ulangan", "Resume exam")}
+              </button>
+            ) : (
+              <p className="muted">{t("Ulangan ini sudah ditutup oleh guru.", "This exam has been closed by the teacher.")}</p>
+            )}
+          </>
+        )}
+      </div>
+
+      {error && (
+        <div className="notice notice-danger" role="alert">
+          <Icon name="alert" size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+    </div>
   );
 }
