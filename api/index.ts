@@ -18,7 +18,7 @@ import {
 } from "./_lib/session.js";
 import { assertDistributedRateLimit } from "./_lib/rate-limit.js";
 import { buildAuthUrl, exchangeCode } from "./_lib/google.js";
-import { completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
+import { applyMcpCors, completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
 import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateWithFallback, validateGeminiModel } from "./_lib/gemini.js";
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
 import { formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
@@ -425,15 +425,17 @@ async function route(ctx: Ctx) {
   if (a === ".well-known") return handleWellKnown(ctx);
   if (a === "mcp" && b === "auth") return mcpAuthRoutes(ctx);
   if (a === "mcp" && b === "oauth") {
-    if (c === "register" && method === "POST") {
-      await assertIpRateLimit(ctx, "mcp-oauth-register", 5);
-    } else {
-      await assertIpRateLimit(ctx, "mcp-oauth", 40);
+    applyMcpCors(res);
+    if (method !== "OPTIONS") {
+      if (c === "register" && method === "POST") {
+        await assertIpRateLimit(ctx, "mcp-oauth-register", 5);
+      } else {
+        await assertIpRateLimit(ctx, "mcp-oauth", 40);
+      }
     }
     return handleMcpOAuth(ctx);
   }
   if (a === "mcp" && !b) {
-    await assertIpRateLimit(ctx, "mcp-remote", 90);
     return handleRemoteMcp(ctx);
   }
 

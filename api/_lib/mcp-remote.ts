@@ -16,7 +16,7 @@ import {
   type Question,
 } from "./exams.js";
 import { buildAuthUrl } from "./google.js";
-import { HttpError, json, safeEqual } from "./http.js";
+import { getIp, HttpError, json, safeEqual } from "./http.js";
 import { listUserImages, saveUploadedImage } from "./images.js";
 import {
   assertOwnImageUrl,
@@ -27,6 +27,7 @@ import {
   saveBranding,
   saveProAiConfig,
 } from "./pro.js";
+import { checkDistributedRateLimit } from "./rate-limit.js";
 import { STATE_COOKIE, extractMcpBearerToken, serializeSessionStateCookie, type SessionUser } from "./session.js";
 import { listTemplates, useTemplate } from "./templates.js";
 
@@ -44,7 +45,8 @@ export type RemoteCtx = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-const SUPPORTED_PROTOCOLS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
+const SUPPORTED_PROTOCOLS = new Set(["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]);
+const DEFAULT_PROTOCOL = "2025-06-18";
 
 export function applyMcpCors(res: VercelResponse) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -53,11 +55,12 @@ export function applyMcpCors(res: VercelResponse) {
     "Access-Control-Allow-Headers",
     "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id",
   );
-  res.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate, MCP-Protocol-Version");
+  res.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate, MCP-Protocol-Version, Mcp-Session-Id");
 }
 
 function parseRequestBody(req: VercelRequest, fallback: Record<string, any>): any {
-  const raw = req.body;
+  let raw: unknown = req.body;
+  if (Buffer.isBuffer(raw)) raw = raw.toString("utf8");
   if (raw && typeof raw === "object") return raw;
   if (typeof raw === "string") {
     const trimmed = raw.trim();
@@ -330,21 +333,20 @@ export async function authenticateMcpBearer(req: VercelRequest): Promise<Session
 const QUESTION_ITEM_SCHEMA = {
   type: "object",
   properties: {
-    id: { type: "string", minLength: 1, maxLength: 40, description: "ID unik soal (opsional, dibuat otomatis)" },
-    kind: { type: "string", enum: KINDS, description: "Jenis konten: sama dengan format, atau 'story' jika memakai teks bacaan/cerita/tabel" },
-    format: { type: "string", enum: FORMATS, description: "Bentuk jawaban: multiple_choice | multiple_select | true_false | short_answer | fill_blank | essay | matching | ordering | numeric" },
+    id: { type: "string", minLength: 1, maxLength: 40, description: "ID soal opsional" },
+    kind: { type: "string", enum: KINDS, description: "Sama dengan format, atau 'story' untuk soal cerita/tabel" },
+    format: { type: "string", enum: FORMATS, description: "Format jawaban soal" },
     text: { type: "string", minLength: 1, maxLength: 3000, description: "Teks pertanyaan" },
-    story: { type: "string", maxLength: 6000, description: "Teks bacaan/cerita/stimulus (mendukung Markdown & tabel)" },
-    image: { type: ["string", "null"], description: "URL gambar internal (/api/img/<uuid>) jika sudah diunggah" },
-    options: { type: "array", items: { type: "string", maxLength: 500 }, description: "Pilihan jawaban (2-8 item untuk multiple_choice/multiple_select)" },
+    story: { type: "string", maxLength: 6000, description: "Teks bacaan/cerita (Markdown & tabel)" },
+    image: { type: "string", description: "URL gambar internal (/api/img/<uuid>), kosongkan untuk tanpa gambar" },
+    options: { type: "array", items: { type: "string", maxLength: 500 }, description: "2-8 opsi (multiple_choice/multiple_select)" },
     correctIndex: {
       type: "integer",
       minimum: 0,
-      description:
-        "Indeks kunci jawaban (mulai 0) untuk multiple_choice atau true_false (0=Benar, 1=Salah). WAJIB sebarkan correctIndex secara merata ke seluruh opsi (0/A, 1/B, 2/C, 3/D), JANGAN selalu 0 (A).",
+      description: "Indeks kunci (0..N-1) untuk multiple_choice/true_false; sebarkan merata antar A/B/C/D",
     },
-    correctIndices: { type: "array", items: { type: "integer", minimum: 0 }, description: "Daftar indeks kunci jawaban benar (mulai 0) untuk multiple_select" },
-    acceptedAnswers: { type: "array", items: { type: "string", maxLength: 200 }, description: "Daftar variasi jawaban benar (1-10 item) untuk short_answer, fill_blank, atau numeric" },
+    correctIndices: { type: "array", items: { type: "integer", minimum: 0 }, description: "Indeks kunci benar (multiple_select)" },
+    acceptedAnswers: { type: "array", items: { type: "string", maxLength: 200 }, description: "1-10 jawaban benar (short_answer/fill_blank/numeric)" },
     matchPairs: {
       type: "array",
       items: {
@@ -355,30 +357,37 @@ const QUESTION_ITEM_SCHEMA = {
         },
         required: ["left", "right"],
       },
-      description: "Daftar pasangan (2-10 item) untuk format matching",
+      description: "2-10 pasangan (matching)",
     },
-    orderItems: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Daftar item (2-10 item) untuk format ordering" },
-    correctOrder: { type: "array", items: { type: "integer", minimum: 0 }, description: "Urutan indeks benar (permutasi 0..N-1) untuk format ordering" },
+    orderItems: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "2-10 item urutan (ordering)" },
+    correctOrder: { type: "array", items: { type: "integer", minimum: 0 }, description: "Permutasi indeks benar 0..N-1 (ordering)" },
     explanation: {
       type: "string",
       maxLength: 2000,
-      description: "Pembahasan / penjelasan jawaban berdasarkan konsep atau isi jawaban (jangan menyebut huruf opsi A/B/C/D)",
+      description: "Pembahasan konseptual tanpa menyebut huruf opsi A/B/C/D",
     },
-    rubric: { type: "string", maxLength: 2000, description: "Rubrik penilaian (khusus format essay)" },
-    points: { type: "integer", minimum: 1, maximum: 100, default: 1, description: "Bobot nilai soal (integer 1-100)" },
+    rubric: { type: "string", maxLength: 2000, description: "Rubrik penilaian (essay)" },
+    points: { type: "integer", minimum: 1, maximum: 100, default: 1, description: "Bobot nilai (1-100)" },
   },
   required: ["format", "text"],
 };
 
-const REMOTE_TOOLS = [
+const READ_ONLY_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const WRITE_CREATE_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const WRITE_UPDATE_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const DESTRUCTIVE_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+
+export const REMOTE_TOOLS = [
   {
     name: "whoami",
-    description: "Cek akun Google Ulanganku yang sedang terhubung dengan MCP beserta status akses PRO.",
+    description: "Cek akun Google Ulanganku yang terhubung dan status PRO.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "list_exams",
-    description: "Daftar semua ulangan milik akun Google Ulanganku yang sedang login (beserta status, jumlah soal, dan peserta).",
+    description: "Daftar ulangan milik akun (status, jumlah soal, peserta).",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -389,7 +398,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "get_exam",
-    description: "Ambil detail lengkap satu ulangan beserta seluruh daftar soalnya berdasarkan examId.",
+    description: "Ambil detail lengkap ulangan beserta seluruh daftar soalnya.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: { examId: { type: "string", format: "uuid" } },
@@ -398,7 +408,9 @@ const REMOTE_TOOLS = [
   },
   {
     name: "create_exam",
-    description: "Buat draf ulangan baru di dashboard akun Google pengguna yang sedang login, lengkap dengan metadata, pengaturan lanjutan, banner (PRO), dan daftar soal awal (mendukung 9 format soal + soal cerita/tabel Markdown). Kunci pilihan ganda otomatis diseimbangkan merata antar opsi A/B/C/D kecuali preserveOptionOrder=true.",
+    description:
+      "Buat draf ulangan baru dengan pengaturan dan soal awal (maks 15 soal disarankan di panggilan awal, tambah sisanya via add_questions). Kunci A/B/C/D otomatis seimbang kecuali preserveOptionOrder=true.",
+    annotations: WRITE_CREATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -408,15 +420,11 @@ const REMOTE_TOOLS = [
         instructions: { type: "string", maxLength: 2000, default: "" },
         shuffle: { type: "boolean", default: false },
         showScore: { type: "boolean", default: true },
-        showWrongQuestions: {
-          type: "boolean",
-          default: false,
-          description: "Izinkan murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai",
-        },
+        showWrongQuestions: { type: "boolean", default: false, description: "Tampilkan pembahasan soal salah setelah selesai" },
         allowRetake: { type: "boolean", default: false },
-        maxAttempts: { type: "integer", minimum: 0, maximum: 99, default: 0, description: "Batas percobaan (0 = tanpa batas, atau minimal 2 jika allowRetake aktif)" },
-        bannerUrl: { type: ["string", "null"], description: "URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk tanpa banner)" },
-        preserveOptionOrder: { type: "boolean", default: false, description: "Set true hanya jika urutan opsi pilihan ganda tidak boleh diseimbangkan otomatis" },
+        maxAttempts: { type: "integer", minimum: 0, maximum: 99, default: 0, description: "0 = tanpa batas, atau 2-99 jika allowRetake aktif" },
+        bannerUrl: { type: "string", description: "URL banner /api/img/<uuid> (khusus PRO; gunakan list_images untuk cek gambar yang sudah ada)" },
+        preserveOptionOrder: { type: "boolean", default: false, description: "True untuk menonaktifkan penyeimbangan opsi otomatis" },
         questions: { type: "array", maxItems: 200, items: QUESTION_ITEM_SCHEMA },
       },
       required: ["title"],
@@ -424,12 +432,13 @@ const REMOTE_TOOLS = [
   },
   {
     name: "add_questions",
-    description: "Tambahkan satu atau beberapa soal baru ke ulangan yang sudah ada (ditolak jika sudah ada murid yang mengerjakan). Kunci jawaban pilihan ganda diseimbangkan terhadap soal yang sudah ada kecuali preserveOptionOrder=true.",
+    description: "Tambahkan batch soal ke ulangan yang belum dikerjakan murid. Disarankan 10-15 soal per panggilan untuk menghindari timeout.",
+    annotations: WRITE_CREATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
         examId: { type: "string", format: "uuid" },
-        preserveOptionOrder: { type: "boolean", default: false, description: "Set true hanya jika urutan opsi pilihan ganda tidak boleh diseimbangkan otomatis" },
+        preserveOptionOrder: { type: "boolean", default: false },
         questions: { type: "array", minItems: 1, maxItems: 200, items: QUESTION_ITEM_SCHEMA },
       },
       required: ["examId", "questions"],
@@ -437,7 +446,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "update_exam",
-    description: "Perbarui metadata/pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, lihat soal yang salah, boleh mengulang, maksimal percobaan, banner PRO) dan/atau ganti daftar soalnya.",
+    description: "Perbarui metadata, pengaturan, dan/atau daftar soal ulangan.",
+    annotations: WRITE_UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -448,14 +458,11 @@ const REMOTE_TOOLS = [
         instructions: { type: "string", maxLength: 2000 },
         shuffle: { type: "boolean" },
         showScore: { type: "boolean" },
-        showWrongQuestions: {
-          type: "boolean",
-          description: "Izinkan murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai",
-        },
+        showWrongQuestions: { type: "boolean" },
         allowRetake: { type: "boolean" },
         maxAttempts: { type: "integer", minimum: 0, maximum: 99 },
-        bannerUrl: { type: ["string", "null"], description: "URL gambar banner ulangan (/api/img/<uuid>, khusus akun PRO; null untuk menghapus banner)" },
-        preserveOptionOrder: { type: "boolean", default: false, description: "Set true hanya jika urutan opsi pilihan ganda baru tidak boleh diseimbangkan otomatis" },
+        bannerUrl: { type: "string", description: "URL banner /api/img/<uuid> (khusus PRO), kirim \"\" untuk menghapus" },
+        preserveOptionOrder: { type: "boolean", default: false },
         questions: { type: "array", maxItems: 200, items: QUESTION_ITEM_SCHEMA },
       },
       required: ["examId"],
@@ -463,7 +470,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "update_exam_settings",
-    description: "Edit pengaturan lanjutan ulangan (judul, kelas, durasi, petunjuk, acak soal, tampilkan nilai, lihat soal yang salah, boleh mengulang, maksimal percobaan, dan banner ulangan khusus PRO) tanpa menyentuh soal. Tetap bisa dijalankan meski sudah ada murid yang mengerjakan.",
+    description: "Ubah pengaturan ulangan dan banner PRO tanpa menyentuh soal (aman meski sudah ada peserta).",
+    annotations: WRITE_UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -474,20 +482,18 @@ const REMOTE_TOOLS = [
         instructions: { type: "string", maxLength: 2000 },
         shuffle: { type: "boolean" },
         showScore: { type: "boolean" },
-        showWrongQuestions: {
-          type: "boolean",
-          description: "Izinkan murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai",
-        },
+        showWrongQuestions: { type: "boolean" },
         allowRetake: { type: "boolean" },
-        maxAttempts: { type: "integer", minimum: 0, maximum: 99, description: "0 = tanpa batas, atau 2–99 jika allowRetake aktif" },
-        bannerUrl: { type: ["string", "null"], description: "URL gambar banner (/api/img/<uuid>, khusus PRO; null untuk menghapus banner)" },
+        maxAttempts: { type: "integer", minimum: 0, maximum: 99, description: "0 = tanpa batas, atau 2-99 jika allowRetake aktif" },
+        bannerUrl: { type: "string", description: "URL banner /api/img/<uuid> (khusus PRO), kirim \"\" untuk menghapus" },
       },
       required: ["examId"],
     },
   },
   {
     name: "delete_question",
-    description: "Hapus satu soal dari ulangan berdasarkan questionId (ditolak jika sudah ada murid yang mengerjakan).",
+    description: "Hapus satu soal dari ulangan berdasarkan questionId (ditolak jika sudah ada peserta).",
+    annotations: DESTRUCTIVE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -499,7 +505,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "publish_exam",
-    description: "Validasi kelengkapan soal lalu terbitkan (publish) ulangan dengan slug URL publik.",
+    description: "Validasi soal lalu terbitkan ulangan dengan slug URL publik.",
+    annotations: WRITE_UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -511,7 +518,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "close_exam",
-    description: "Tutup ulangan yang sedang dipublikasikan agar murid baru tidak bisa mulai mengerjakan.",
+    description: "Tutup ulangan yang sedang dipublikasikan agar murid baru tidak bisa mulai.",
+    annotations: DESTRUCTIVE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: { examId: { type: "string", format: "uuid" } },
@@ -520,7 +528,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "list_templates",
-    description: "Cari dan lihat daftar template ulangan bawaan (publik) maupun template pribadi milik guru.",
+    description: "Cari template ulangan bawaan (publik) atau template pribadi.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -532,7 +541,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "create_exam_from_template",
-    description: "Buat draf ulangan baru secara instan dari sebuah template (bawaan/publik/pribadi).",
+    description: "Buat draf ulangan baru secara instan dari sebuah template.",
+    annotations: WRITE_CREATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: { templateId: { type: "string", format: "uuid" } },
@@ -541,7 +551,8 @@ const REMOTE_TOOLS = [
   },
   {
     name: "list_images",
-    description: "Lihat daftar gambar yang pernah diunggah milik akun ini (/api/img/<uuid>) untuk dipakai pada banner ulangan, logo sekolah, atau gambar soal.",
+    description: "Lihat daftar gambar yang sudah diunggah (/api/img/<uuid>) untuk banner, logo, atau soal.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -551,42 +562,46 @@ const REMOTE_TOOLS = [
   },
   {
     name: "upload_image",
-    description: "Unggah gambar baru (JPG, PNG, atau WebP maksimal 1,5 MB) agar mendapat URL /api/img/<uuid> untuk banner ulangan, logo sekolah, atau gambar soal.",
+    description: "Unggah gambar baru (JPG/PNG/WebP maks 1,5 MB) untuk mendapat URL /api/img/<uuid>. Cek list_images dulu bila gambar sudah pernah diunggah.",
+    annotations: WRITE_CREATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
         dataUrl: { type: "string", description: "Data URL gambar (data:image/jpeg|png|webp;base64,...)" },
         base64: { type: "string", description: "Base64 mentah gambar (jika tidak mengirim dataUrl)" },
-        mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"], description: "MIME type jika mengirim field base64" },
-        filename: { type: "string", maxLength: 80, description: "Nama file opsional" },
+        mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"], description: "MIME type jika mengirim base64" },
+        filename: { type: "string", maxLength: 80 },
       },
     },
   },
   {
     name: "get_pro_settings",
-    description: "Lihat status akses PRO akun, branding halaman ulangan (nama sekolah, warna aksen, logo), dan konfigurasi AI kustom.",
+    description: "Lihat status PRO, branding sekolah, dan konfigurasi AI kustom.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "update_pro_branding",
-    description: "Ubah branding PRO halaman ulangan murid (nama sekolah, warna aksen hex, logo sekolah /api/img/<uuid>). Khusus akun PRO.",
+    description: "Ubah branding PRO halaman ulangan murid (nama sekolah, warna aksen #RRGGBB, logo /api/img/<uuid>).",
+    annotations: WRITE_UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
-        schoolName: { type: "string", maxLength: 60, description: "Nama sekolah yang tampil di header halaman ulangan" },
-        accent: { type: ["string", "null"], description: "Warna aksen hex (#RRGGBB, kontras minimal 3:1 terhadap putih) atau null untuk reset" },
-        logoUrl: { type: ["string", "null"], description: "URL logo (/api/img/<uuid>, mendukung PNG/WebP transparan tanpa latar belakang) atau null untuk menghapus" },
+        schoolName: { type: "string", maxLength: 60 },
+        accent: { type: "string", description: "Warna hex #RRGGBB atau \"\" untuk reset" },
+        logoUrl: { type: "string", description: "URL logo /api/img/<uuid> atau \"\" untuk menghapus" },
       },
     },
   },
   {
     name: "update_pro_ai_config",
-    description: "Ubah konfigurasi asisten AI PRO (aktifkan topik bebas dan atur customPrompt bergaya Markdown/README.md). Khusus akun PRO.",
+    description: "Ubah konfigurasi asisten AI PRO (topik kustom dan customPrompt Markdown).",
+    annotations: WRITE_UPDATE_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
-        enabled: { type: "boolean", description: "Aktifkan topik percakapan kustom" },
-        customPrompt: { type: "string", maxLength: 6000, description: "Instruksi & topik AI kustom (Markdown, maksimal 6000 karakter)" },
+        enabled: { type: "boolean" },
+        customPrompt: { type: "string", maxLength: 6000 },
       },
     },
   },
@@ -677,6 +692,40 @@ async function assertOwnImages(questions: Question[], userId: string) {
   if (rows.length !== ids.length) throw new HttpError(400, "Ada gambar soal yang tidak ditemukan. Unggah ulang gambarnya.");
 }
 
+function compactExamResponse(exam: ReturnType<typeof toExam> & { participants: number }, origin: string) {
+  return {
+    id: exam.id,
+    title: exam.title,
+    className: exam.className,
+    durationMin: exam.durationMin,
+    instructions: exam.instructions,
+    status: exam.status,
+    slug: exam.slug,
+    url: exam.slug ? `${origin}/${exam.slug}` : null,
+    editorUrl: `${origin}/dashboard/ulangan/${exam.id}`,
+    shuffle: exam.shuffle,
+    showScore: exam.showScore,
+    showWrongQuestions: exam.showWrongQuestions,
+    allowRetake: exam.allowRetake,
+    maxAttempts: exam.maxAttempts,
+    bannerUrl: exam.bannerUrl,
+    questionCount: exam.questions.length,
+    questionIds: exam.questions.map((item) => item.id),
+    participants: exam.participants,
+    updatedAt: exam.updatedAt,
+    publishedAt: exam.publishedAt,
+  };
+}
+
+function optInt(value: unknown, fallback: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  return Number(value);
+}
+
+function optBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
 async function callRemoteTool(name: string, args: Record<string, any>, user: SessionUser, origin: string) {
   if (name === "whoami") {
     return { connected: true, site: origin, user, pro: await getProSummary(user) };
@@ -684,7 +733,8 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
 
   if (name === "list_exams") {
     const status = typeof args.status === "string" ? args.status : "all";
-    const limit = Number.isInteger(args.limit) ? Math.min(100, Math.max(1, Number(args.limit))) : 30;
+    const parsedLimit = optInt(args.limit, 30);
+    const limit = Number.isInteger(parsedLimit) ? Math.min(100, Math.max(1, parsedLimit)) : 30;
     const rows =
       status === "all" || !["draft", "published", "closed"].includes(status)
         ? await q(`${SUMMARY_SQL} WHERE e.owner_id = $1 ORDER BY e.updated_at DESC LIMIT $2`, [user.id, limit])
@@ -703,17 +753,17 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
 
   if (name === "create_exam") {
     const title = String(args.title ?? "").trim().slice(0, 120) || "Ulangan tanpa judul";
-    const className = String(args.className ?? "").trim().slice(0, 40);
-    const instructions = String(args.instructions ?? "").trim().slice(0, 2000);
-    const durationMin = args.durationMin !== undefined ? Number(args.durationMin) : 45;
+    const className = typeof args.className === "string" ? args.className.trim().slice(0, 40) : "";
+    const instructions = typeof args.instructions === "string" ? args.instructions.trim().slice(0, 2000) : "";
+    const durationMin = optInt(args.durationMin, 45);
     if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600) {
       throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
     }
-    const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : false;
-    const showScore = typeof args.showScore === "boolean" ? args.showScore : true;
-    const showWrongQuestions = typeof args.showWrongQuestions === "boolean" ? args.showWrongQuestions : false;
-    const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : false;
-    const maxAttempts = args.maxAttempts !== undefined ? Number(args.maxAttempts) : 0;
+    const shuffle = optBool(args.shuffle, false);
+    const showScore = optBool(args.showScore, true);
+    const showWrongQuestions = optBool(args.showWrongQuestions, false);
+    const allowRetake = optBool(args.allowRetake, false);
+    const maxAttempts = optInt(args.maxAttempts, 0);
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
       throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
     }
@@ -722,7 +772,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     }
 
     let bannerUrl: string | null = null;
-    if (args.bannerUrl !== undefined && args.bannerUrl !== null && args.bannerUrl !== "") {
+    if (typeof args.bannerUrl === "string" && args.bannerUrl.trim() !== "") {
       if (!(await isProUser(user.id))) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
       bannerUrl = await assertOwnImageUrl(args.bannerUrl, user.id);
     }
@@ -763,7 +813,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
       owner: { email: user.email, name: user.name },
       editorUrl: `${origin}/dashboard/ulangan/${exam.id}`,
       answerKeyDistribution: summarizeAnswerDistribution(exam.questions),
-      exam,
+      exam: compactExamResponse(exam, origin),
     };
   }
 
@@ -795,27 +845,28 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     const updated = await loadOwnedExam(examId, user.id);
     return {
       message: `${incoming.length} soal berhasil ditambahkan (total ${updated.questions.length} soal).`,
+      addedQuestionIds: incoming.map((item) => item.id),
       answerKeyDistribution: summarizeAnswerDistribution(updated.questions),
-      exam: updated,
+      exam: compactExamResponse(updated, origin),
     };
   }
 
   if (name === "update_exam") {
     const examId = String(args.examId ?? "");
     const current = await loadOwnedExam(examId, user.id);
-    const title = String(args.title ?? current.title).trim().slice(0, 120);
+    const title = (typeof args.title === "string" ? args.title : current.title).trim().slice(0, 120);
     if (!title) throw new HttpError(400, "Judul ulangan wajib diisi.");
-    const className = String(args.className ?? current.className).trim().slice(0, 40);
-    const instructions = String(args.instructions ?? current.instructions ?? "").trim().slice(0, 2000);
-    const durationMin = Number(args.durationMin ?? current.durationMin);
+    const className = (typeof args.className === "string" ? args.className : current.className).trim().slice(0, 40);
+    const instructions = (typeof args.instructions === "string" ? args.instructions : (current.instructions ?? "")).trim().slice(0, 2000);
+    const durationMin = optInt(args.durationMin, current.durationMin);
     if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600) {
       throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
     }
-    const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : current.shuffle;
-    const showScore = typeof args.showScore === "boolean" ? args.showScore : current.showScore;
-    const showWrongQuestions = typeof args.showWrongQuestions === "boolean" ? args.showWrongQuestions : current.showWrongQuestions;
-    const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : current.allowRetake;
-    const maxAttempts = Number(args.maxAttempts ?? current.maxAttempts);
+    const shuffle = optBool(args.shuffle, current.shuffle);
+    const showScore = optBool(args.showScore, current.showScore);
+    const showWrongQuestions = optBool(args.showWrongQuestions, current.showWrongQuestions);
+    const allowRetake = optBool(args.allowRetake, current.allowRetake);
+    const maxAttempts = optInt(args.maxAttempts, current.maxAttempts);
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
       throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
     }
@@ -825,15 +876,16 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
 
     let bannerUrl: string | null = current.bannerUrl;
     if (args.bannerUrl !== undefined) {
-      if (!args.bannerUrl) bannerUrl = null;
-      else if (args.bannerUrl !== current.bannerUrl) {
+      const nextBanner = typeof args.bannerUrl === "string" ? args.bannerUrl.trim() : "";
+      if (!nextBanner) bannerUrl = null;
+      else if (nextBanner !== current.bannerUrl) {
         if (!(await isProUser(user.id))) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
-        bannerUrl = await assertOwnImageUrl(args.bannerUrl, user.id);
+        bannerUrl = await assertOwnImageUrl(nextBanner, user.id);
       }
     }
 
     let nextQuestions = current.questions;
-    if (args.questions !== undefined) {
+    if (Array.isArray(args.questions)) {
       const sanitized = prepareQuestionsForSanitize(args.questions);
       if (current.participants > 0 && JSON.stringify(sanitized) !== JSON.stringify(current.questions)) {
         throw new HttpError(409, "Soal terkunci karena sudah ada murid yang mengerjakan.");
@@ -875,26 +927,26 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     return {
       message: "Ulangan berhasil diperbarui.",
       answerKeyDistribution: summarizeAnswerDistribution(updated.questions),
-      exam: updated,
+      exam: compactExamResponse(updated, origin),
     };
   }
 
   if (name === "update_exam_settings") {
     const examId = String(args.examId ?? "");
     const current = await loadOwnedExam(examId, user.id);
-    const title = String(args.title ?? current.title).trim().slice(0, 120);
+    const title = (typeof args.title === "string" ? args.title : current.title).trim().slice(0, 120);
     if (!title) throw new HttpError(400, "Judul ulangan wajib diisi.");
-    const className = String(args.className ?? current.className).trim().slice(0, 40);
-    const instructions = String(args.instructions ?? current.instructions ?? "").trim().slice(0, 2000);
-    const durationMin = Number(args.durationMin ?? current.durationMin);
+    const className = (typeof args.className === "string" ? args.className : current.className).trim().slice(0, 40);
+    const instructions = (typeof args.instructions === "string" ? args.instructions : (current.instructions ?? "")).trim().slice(0, 2000);
+    const durationMin = optInt(args.durationMin, current.durationMin);
     if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600) {
       throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
     }
-    const shuffle = typeof args.shuffle === "boolean" ? args.shuffle : current.shuffle;
-    const showScore = typeof args.showScore === "boolean" ? args.showScore : current.showScore;
-    const showWrongQuestions = typeof args.showWrongQuestions === "boolean" ? args.showWrongQuestions : current.showWrongQuestions;
-    const allowRetake = typeof args.allowRetake === "boolean" ? args.allowRetake : current.allowRetake;
-    const maxAttempts = Number(args.maxAttempts ?? current.maxAttempts);
+    const shuffle = optBool(args.shuffle, current.shuffle);
+    const showScore = optBool(args.showScore, current.showScore);
+    const showWrongQuestions = optBool(args.showWrongQuestions, current.showWrongQuestions);
+    const allowRetake = optBool(args.allowRetake, current.allowRetake);
+    const maxAttempts = optInt(args.maxAttempts, current.maxAttempts);
     if (!Number.isInteger(maxAttempts) || maxAttempts < 0 || maxAttempts > 99) {
       throw new HttpError(400, "Maksimal percobaan harus 0 (tanpa batas) sampai 99.");
     }
@@ -905,10 +957,11 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     const proActive = await isProUser(user.id);
     let bannerUrl: string | null = current.bannerUrl;
     if (args.bannerUrl !== undefined) {
-      if (!args.bannerUrl) bannerUrl = null;
-      else if (args.bannerUrl !== current.bannerUrl) {
+      const nextBanner = typeof args.bannerUrl === "string" ? args.bannerUrl.trim() : "";
+      if (!nextBanner) bannerUrl = null;
+      else if (nextBanner !== current.bannerUrl) {
         if (!proActive) throw new HttpError(403, "Banner ulangan khusus pengguna PRO.");
-        bannerUrl = await assertOwnImageUrl(args.bannerUrl, user.id);
+        bannerUrl = await assertOwnImageUrl(nextBanner, user.id);
       }
     }
 
@@ -924,19 +977,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     return {
       message: "Pengaturan lanjutan ulangan berhasil diperbarui.",
       proActive,
-      settings: {
-        title: updated.title,
-        className: updated.className,
-        durationMin: updated.durationMin,
-        instructions: updated.instructions,
-        shuffle: updated.shuffle,
-        showScore: updated.showScore,
-        showWrongQuestions: updated.showWrongQuestions,
-        allowRetake: updated.allowRetake,
-        maxAttempts: updated.maxAttempts,
-        bannerUrl: updated.bannerUrl,
-      },
-      exam: updated,
+      exam: compactExamResponse(updated, origin),
     };
   }
 
@@ -964,7 +1005,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     const exam = await loadOwnedExam(examId, user.id);
     const problem = publishProblem(exam.questions);
     if (problem) throw new HttpError(422, problem);
-    const slug = exam.slug && exam.publishedAt ? exam.slug : validateSlug(args.slug);
+    const slug = exam.slug && exam.publishedAt ? exam.slug : validateSlug(typeof args.slug === "string" ? args.slug : undefined);
     try {
       await q(
         `UPDATE exams SET status = 'published', slug = $1, published_at = COALESCE(published_at, now()), updated_at = now()
@@ -977,14 +1018,16 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
       }
       throw error;
     }
-    return { message: "Ulangan berhasil dipublikasikan.", url: `${origin}/${slug}`, exam: await loadOwnedExam(examId, user.id) };
+    const published = await loadOwnedExam(examId, user.id);
+    return { message: "Ulangan berhasil dipublikasikan.", url: `${origin}/${slug}`, exam: compactExamResponse(published, origin) };
   }
 
   if (name === "close_exam") {
     const examId = String(args.examId ?? "");
     await loadOwnedExam(examId, user.id);
     await q("UPDATE exams SET status = 'closed', updated_at = now() WHERE id = $1 AND owner_id = $2", [examId, user.id]);
-    return { message: "Ulangan berhasil ditutup.", exam: await loadOwnedExam(examId, user.id) };
+    const closed = await loadOwnedExam(examId, user.id);
+    return { message: "Ulangan berhasil ditutup.", exam: compactExamResponse(closed, origin) };
   }
 
   if (name === "list_templates") {
@@ -1005,7 +1048,8 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
   }
 
   if (name === "list_images") {
-    const limit = Number.isInteger(args.limit) ? Number(args.limit) : 30;
+    const parsedLimit = optInt(args.limit, 30);
+    const limit = Number.isInteger(parsedLimit) ? parsedLimit : 30;
     return listUserImages(user.id, limit);
   }
 
@@ -1021,7 +1065,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     if (!resolvedDataUrl) {
       throw new HttpError(400, "Kirim dataUrl atau pasangan base64 + mimeType.");
     }
-    const saved = await saveUploadedImage(user.id, resolvedDataUrl, args.filename);
+    const saved = await saveUploadedImage(user.id, resolvedDataUrl, typeof args.filename === "string" ? args.filename : undefined);
     return { message: "Gambar berhasil diunggah.", ...saved };
   }
 
@@ -1041,9 +1085,9 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
   if (name === "update_pro_branding") {
     const current = (await getBranding(user)).branding;
     const merged = {
-      schoolName: args.schoolName !== undefined ? args.schoolName : current.schoolName,
-      accent: args.accent !== undefined ? args.accent : current.accent,
-      logoUrl: args.logoUrl !== undefined ? args.logoUrl : current.logoUrl,
+      schoolName: typeof args.schoolName === "string" ? args.schoolName : current.schoolName,
+      accent: args.accent !== undefined ? (typeof args.accent === "string" && args.accent.trim() ? args.accent : null) : current.accent,
+      logoUrl: args.logoUrl !== undefined ? (typeof args.logoUrl === "string" && args.logoUrl.trim() ? args.logoUrl : null) : current.logoUrl,
     };
     const updated = await saveBranding(user, merged);
     return { message: "Branding PRO berhasil diperbarui.", ...updated };
@@ -1053,7 +1097,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
     const current = (await getProAiConfig(user)).config;
     const merged = {
       enabled: args.enabled !== undefined ? Boolean(args.enabled) : current.enabled,
-      customPrompt: args.customPrompt !== undefined ? args.customPrompt : current.customPrompt,
+      customPrompt: typeof args.customPrompt === "string" ? args.customPrompt : current.customPrompt,
     };
     const updated = await saveProAiConfig(user, merged);
     return { message: "Konfigurasi AI PRO berhasil diperbarui.", ...updated };
@@ -1062,7 +1106,7 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
   throw new HttpError(404, `Tool tidak dikenal: ${name}`);
 }
 
-async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string): Promise<Record<string, any> | null> {
+export async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string): Promise<Record<string, any> | null> {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return { jsonrpc: "2.0", id: msg?.id ?? null, error: { code: -32600, message: "Invalid Request" } };
   }
@@ -1077,17 +1121,17 @@ async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: string)
 
   try {
     if (method === "initialize") {
-      const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26";
-      const protocolVersion = SUPPORTED_PROTOCOLS.has(requested) ? requested : "2025-03-26";
+      const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : DEFAULT_PROTOCOL;
+      const protocolVersion = SUPPORTED_PROTOCOLS.has(requested) ? requested : DEFAULT_PROTOCOL;
       return {
         jsonrpc: "2.0",
         id: msg.id,
         result: {
           protocolVersion,
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "ulanganku-mcp", version: "1.3.0" },
+          serverInfo: { name: "ulanganku-mcp", version: "1.4.0" },
           instructions:
-            "Gunakan tool Ulanganku untuk membuat dan mengelola soal ulangan serta pengaturan lanjutannya (dapat mengulang, batas percobaan, acak soal, tampilkan nilai, lihat soal yang salah, dan banner/branding khusus akun PRO) langsung di dashboard akun Google pengguna. Untuk soal pilihan ganda, selalu sebarkan correctIndex secara merata ke A/B/C/D dan jangan menyebut huruf opsi di explanation. Baca resource `ulanganku://question-schema` untuk referensi lengkap.",
+            "Gunakan tool Ulanganku untuk membuat dan mengelola ulangan di akun Google pengguna. Untuk ulangan >15 soal, buat draf dengan create_exam (maks 10-15 soal awal) lalu tambahkan sisanya per batch lewat add_questions. Cek list_images lebih dulu sebelum upload_image untuk gambar/banner yang sudah ada. Sebarkan correctIndex merata ke A/B/C/D tanpa menyebut huruf opsi di explanation. Referensi skema lengkap: resource `ulanganku://question-schema`.",
         },
       };
     }
@@ -1167,7 +1211,25 @@ export async function handleRemoteMcp(ctx: RemoteCtx) {
   applyMcpCors(ctx.res);
   if (ctx.method === "OPTIONS") return ctx.res.status(204).end();
 
+  const payload = ctx.method === "POST" ? parseRequestBody(ctx.req, ctx.body) : null;
+  const reqProto = String(ctx.req.headers["mcp-protocol-version"] ?? "").trim();
+  const baseProtocol = SUPPORTED_PROTOCOLS.has(reqProto) ? reqProto : DEFAULT_PROTOCOL;
+  ctx.res.setHeader("MCP-Protocol-Version", baseProtocol);
+
   const user = await authenticateMcpBearer(ctx.req);
+  const rl = user
+    ? await checkDistributedRateLimit("mcp-remote-user", user.id, 180, 60_000)
+    : await checkDistributedRateLimit("mcp-remote-anon", getIp(ctx.req), 60, 60_000);
+  if (!rl.allowed) {
+    ctx.res.setHeader("Retry-After", String(rl.retryAfterSec));
+    const rpcId = payload && !Array.isArray(payload) ? (payload.id ?? null) : null;
+    return json(ctx.res, 429, {
+      jsonrpc: "2.0",
+      id: rpcId,
+      error: { code: -32000, message: "Terlalu banyak permintaan MCP. Tunggu sebentar lalu coba lagi." },
+    });
+  }
+
   if (!user) {
     ctx.res.setHeader(
       "WWW-Authenticate",
@@ -1200,16 +1262,18 @@ export async function handleRemoteMcp(ctx: RemoteCtx) {
     return json(ctx.res, 405, { error: "Metode tidak diizinkan." });
   }
 
-  const payload = parseRequestBody(ctx.req, ctx.body);
-  ctx.res.setHeader("MCP-Protocol-Version", "2025-03-26");
-
   if (Array.isArray(payload)) {
     const responses = (await Promise.all(payload.map((item) => handleJsonRpcMessage(item, user, ctx.origin)))).filter(Boolean);
     if (responses.length === 0) return ctx.res.status(202).end();
+    const initProto = responses.find((r) => typeof r?.result?.protocolVersion === "string")?.result?.protocolVersion;
+    if (initProto) ctx.res.setHeader("MCP-Protocol-Version", initProto);
     return json(ctx.res, 200, responses);
   }
 
   const single = await handleJsonRpcMessage(payload, user, ctx.origin);
   if (!single) return ctx.res.status(202).end();
+  if (typeof single.result?.protocolVersion === "string") {
+    ctx.res.setHeader("MCP-Protocol-Version", single.result.protocolVersion);
+  }
   return json(ctx.res, 200, single);
 }
