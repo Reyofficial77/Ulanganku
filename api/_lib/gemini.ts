@@ -274,7 +274,7 @@ export async function geminiText(
   system: string,
   input: string,
   maxTokens: number,
-  opts: { json?: boolean; model?: string; timeoutMs?: number; retryOn503?: boolean } = {},
+  opts: { json?: boolean; model?: string; timeoutMs?: number; retryOn503?: boolean; suppressErrorLog?: boolean } = {},
 ): Promise<string> {
   const instruction = opts.json ? `${system}\n\nKeluaran harus berupa satu objek JSON valid saja, tanpa markdown atau teks di luar JSON.` : system;
   return geminiGenerateContent(
@@ -284,6 +284,7 @@ export async function geminiText(
     maxTokens,
     opts.timeoutMs,
     opts.retryOn503 ?? true,
+    opts.suppressErrorLog ?? false,
   );
 }
 

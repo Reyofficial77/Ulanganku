@@ -108,6 +108,7 @@ export async function gradePendingAnswersWithAi(
           model,
           timeoutMs: Math.min(11_000, remaining),
           retryOn503: false,
+          suppressErrorLog: true,
         });
         const parsed = extractJson(response);
         const extracted = extractGradeRows(parsed);
@@ -116,7 +117,10 @@ export async function gradePendingAnswersWithAi(
         rows = extracted;
         return true;
       } catch (error) {
-        if (isAuthError(error)) throw error;
+        if (isAuthError(error)) {
+          console.error("AI grading auth error:", error);
+          throw error;
+        }
         lastError = error;
       }
     }
@@ -136,6 +140,7 @@ export async function gradePendingAnswersWithAi(
     }
   }
   if (!succeeded) {
+    console.error("AI grading all models failed:", lastError);
     throw lastError ?? new Error("Penilaian AI gagal dihubungi. Coba lagi.");
   }
   const allowed = new Map(pending.map((question) => [question.id, question.points]));
