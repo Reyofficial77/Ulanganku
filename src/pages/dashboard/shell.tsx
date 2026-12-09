@@ -249,38 +249,33 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
               </div>
             )}
 
-            <div
-              className="account-card account-card-clickable"
-              role="button"
-              tabIndex={0}
-              aria-haspopup="menu"
-              aria-expanded={accountMenuOpen}
-              onClick={() => {
-                setAccountMenuOpen((open) => {
-                  const next = !open;
-                  if (!next) setLangMenuOpen(false);
-                  return next;
-                });
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setAccountMenuOpen((open) => !open);
-                }
-              }}
-            >
-              <Avatar name={user.name} picture={user.picture} />
-              <div className="account-text">
-                <strong title={user.name}>{user.name}</strong>
-                <span title={user.email}>{user.email}</span>
-              </div>
+            <div className="account-card">
+              <button
+                type="button"
+                className="account-trigger"
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                aria-label={`${t("Menu akun", "Account menu")} ${user.name}`}
+                onClick={() => {
+                  setAccountMenuOpen((open) => {
+                    const next = !open;
+                    if (!next) setLangMenuOpen(false);
+                    return next;
+                  });
+                }}
+              >
+                <Avatar name={user.name} picture={user.picture} />
+                <span className="account-text">
+                  <strong title={user.name}>{user.name}</strong>
+                  <span title={user.email}>{user.email}</span>
+                </span>
+              </button>
               <button
                 type="button"
                 className="icon-button"
                 aria-label={t("Keluar", "Log out")}
                 title={t("Keluar", "Log out")}
-                onClick={(event) => {
-                  event.stopPropagation();
+                onClick={() => {
                   setAccountMenuOpen(false);
                   void Promise.resolve(onLogout()).catch((error) => notify((error as Error)?.message || "Gagal keluar. Coba lagi."));
                 }}

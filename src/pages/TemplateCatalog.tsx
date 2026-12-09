@@ -52,6 +52,8 @@ export default function TemplateCatalog({ slug }: { slug?: string }) {
   const [slugTouched, setSlugTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<Template | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   useTitle(detail ? `${detail.name} - ${t("Template Ulanganku", "Ulanganku Templates")}` : `${t("Template Soal", "Exam Templates")} - Ulanganku`, true);
 
@@ -136,20 +138,39 @@ export default function TemplateCatalog({ slug }: { slug?: string }) {
     finally { setActionBusy(null); }
   }
 
-  async function runTemplateAction(template: Template, action: "duplicate" | "delete" | "publish" | "visibility" | "copy") {
+  async function confirmDeleteTemplate() {
+    if (!toDelete) return;
+    const deletedSlug = toDelete.slug;
+    setDeleting(true);
+    setActionBusy(toDelete.id);
+    setNotice(null);
+    try {
+      await api(`/templates/${toDelete.id}`, { method: "DELETE" });
+      setToDelete(null);
+      setNotice(t("Template dihapus.", "Template deleted."));
+      if (slug && slug === deletedSlug) {
+        navigate("/template");
+      } else {
+        await loadList();
+      }
+    } catch (err) {
+      setNotice((err as Error).message);
+    } finally {
+      setDeleting(false);
+      setActionBusy(null);
+    }
+  }
+
+  async function runTemplateAction(template: Template, action: "duplicate" | "publish" | "visibility" | "copy") {
     if (action === "duplicate" && !user) {
       navigate(`/login?next=${encodeURIComponent(`/template/${template.slug}`)}`);
       return;
     }
-    if (action === "delete" && !window.confirm(t(`Hapus template “${template.name}”? Tindakan ini tidak bisa dibatalkan.`, `Delete template "${template.name}"? This cannot be undone.`))) return;
     setActionBusy(template.id); setNotice(null);
     try {
       if (action === "duplicate") {
         await api(`/templates/${template.id}/duplicate`, { method: "POST", body: {} });
         setNotice(t("Template berhasil diduplikasi sebagai draf privat.", "Template duplicated as a private draft."));
-      } else if (action === "delete") {
-        await api(`/templates/${template.id}`, { method: "DELETE" });
-        setNotice(t("Template dihapus.", "Template deleted."));
       } else if (action === "publish") {
         await api(`/templates/${template.id}`, { method: "PUT", body: { status: template.status === "published" ? "draft" : "published" } });
         setNotice(template.status === "published" ? t("Template dijadikan draf.", "Template set to draft.") : t("Template dipublikasikan.", "Template published."));
@@ -179,7 +200,7 @@ export default function TemplateCatalog({ slug }: { slug?: string }) {
                 <h1>{detail.name}</h1><p>{detail.description || t("Template yang dapat disesuaikan sebelum digunakan untuk membuat ulangan.", "Template you can customize before creating an exam.")}</p>
                 <div className="template-tags"><span>{detail.subject}</span>{detail.gradeLevel && <span>{detail.gradeLevel}</span>}<span>{detail.difficulty}</span><span>{detail.visibility === "public" ? t("Publik", "Public") : t("Privat", "Private")}</span></div>
                 <div className="template-detail-stats"><div><strong>{detail.questionCount}</strong><span>{t("Soal yang disarankan", "Suggested questions")}</span></div><div><strong>{detail.durationMin} {t("menit", "min")}</strong><span>{t("Durasi", "Duration")}</span></div><div><strong>{detail.questionConfig.questionTypes?.length ?? 1}</strong><span>{t("Tipe soal", "Question types")}</span></div></div>
-                <button className="btn btn-primary btn-lg" onClick={() => void useTemplate(detail)} disabled={actionBusy === detail.id}><Icon name="plus" size={17} /> {actionBusy === detail.id ? t("Menyiapkan ulangan…", "Preparing exam…") : t("Gunakan template ini", "Use this template")}</button>
+                <button type="button" className="btn btn-primary btn-lg" onClick={() => void useTemplate(detail)} disabled={actionBusy === detail.id}><Icon name="plus" size={17} /> {actionBusy === detail.id ? t("Menyiapkan ulangan…", "Preparing exam…") : t("Gunakan template ini", "Use this template")}</button>
               </section>
               <section className="template-detail-section">
                 <h2>{t("Konfigurasi awal", "Initial configuration")}</h2>
@@ -187,12 +208,13 @@ export default function TemplateCatalog({ slug }: { slug?: string }) {
                 {detail.instructions && <div className="template-instructions"><h3>{t("Petunjuk siswa", "Student instructions")}</h3><p>{detail.instructions}</p></div>}
                 <h3>{t("Tipe soal yang digunakan", "Question types included")}</h3><div className="template-tags">{(detail.questionConfig.questionTypes ?? Object.keys(detail.questionConfig.distribution ?? {})).map((type) => <span key={type}>{TYPES.includes(type as (typeof TYPES)[number]) ? getFormatLabel(type as (typeof TYPES)[number]) : type}</span>)}</div>
               </section>
-              {user && detail.ownerId === user.id && !detail.isBuiltin && <section className="template-detail-section"><h2>{t("Kelola template", "Manage template")}</h2><div className="template-actions"><button className="btn btn-outline" onClick={() => openEdit(detail)}><Icon name="edit" size={15} /> {t("Edit", "Edit")}</button><button className="btn btn-outline" onClick={() => void runTemplateAction(detail, "duplicate")}>{t("Duplikat", "Duplicate")}</button><button className="btn btn-outline" onClick={() => void runTemplateAction(detail, "publish")}>{detail.status === "published" ? t("Jadikan draf", "Set draft") : t("Publikasikan", "Publish")}</button><button className="btn btn-outline" onClick={() => void runTemplateAction(detail, "visibility")}>{detail.visibility === "public" ? t("Jadikan privat", "Make private") : t("Jadikan publik", "Make public")}</button><button className="btn btn-outline" onClick={() => void runTemplateAction(detail, "copy")}>{t("Salin URL", "Copy URL")}</button><button className="btn btn-danger" onClick={() => void runTemplateAction(detail, "delete")}>{t("Hapus", "Delete")}</button></div></section>}
+              {user && detail.ownerId === user.id && !detail.isBuiltin && <section className="template-detail-section"><h2>{t("Kelola template", "Manage template")}</h2><div className="template-actions"><button type="button" className="btn btn-outline" onClick={() => openEdit(detail)}><Icon name="edit" size={15} /> {t("Edit", "Edit")}</button><button type="button" className="btn btn-outline" onClick={() => void runTemplateAction(detail, "duplicate")}>{t("Duplikat", "Duplicate")}</button><button type="button" className="btn btn-outline" onClick={() => void runTemplateAction(detail, "publish")}>{detail.status === "published" ? t("Jadikan draf", "Set draft") : t("Publikasikan", "Publish")}</button><button type="button" className="btn btn-outline" onClick={() => void runTemplateAction(detail, "visibility")}>{detail.visibility === "public" ? t("Jadikan privat", "Make private") : t("Jadikan publik", "Make public")}</button><button type="button" className="btn btn-outline" onClick={() => void runTemplateAction(detail, "copy")}>{t("Salin URL", "Copy URL")}</button><button type="button" className="btn btn-danger" onClick={() => setToDelete(detail)}>{t("Hapus", "Delete")}</button></div></section>}
             </>
           ) : null}
           {notice && <div className="template-notice" role="status">{notice}</div>}
         </div>
         {formOpen && <TemplateFormModal form={form} editing={editing} saving={saving} slugTouched={slugTouched} onSlugEdited={() => setSlugTouched(true)} onChange={changeForm} onClose={() => setFormOpen(false)} onSubmit={saveTemplate} />}
+        {toDelete && <DeleteTemplateModal template={toDelete} deleting={deleting} onClose={() => !deleting && setToDelete(null)} onConfirm={() => void confirmDeleteTemplate()} />}
       </main>
     );
   }
@@ -201,18 +223,19 @@ export default function TemplateCatalog({ slug }: { slug?: string }) {
     <main className="template-page">
       <header className="template-topbar"><Link to="/" aria-label={t("Beranda Ulanganku", "Ulanganku Home")}><Brand /></Link><nav><Link to="/">{t("Beranda", "Home")}</Link>{user ? <Link to="/dashboard">Dashboard</Link> : <Link to="/login">{t("Masuk", "Sign in")}</Link>}</nav></header>
       <div className="template-container">
-        <div className="template-page-heading"><div><span className="template-category">{t("BANK TEMPLATE", "TEMPLATE LIBRARY")}</span><h1>{t("Mulai dari template soal", "Start from an exam template")}</h1><p>{t("Pilih struktur ulangan sesuai mata pelajaran dan kelas, lalu sesuaikan sebelum dibagikan ke murid.", "Choose a template by subject and grade level, then customize before sharing with students.")}</p></div>{user && <button className="btn btn-primary" onClick={openCreate}><Icon name="plus" size={16} /> {t("Buat template", "Create template")}</button>}</div>
+        <div className="template-page-heading"><div><span className="template-category">{t("BANK TEMPLATE", "TEMPLATE LIBRARY")}</span><h1>{t("Mulai dari template soal", "Start from an exam template")}</h1><p>{t("Pilih struktur ulangan sesuai mata pelajaran dan kelas, lalu sesuaikan sebelum dibagikan ke murid.", "Choose a template by subject and grade level, then customize before sharing with students.")}</p></div>{user && <button type="button" className="btn btn-primary" onClick={openCreate}><Icon name="plus" size={16} /> {t("Buat template", "Create template")}</button>}</div>
         {notice && <div className="template-notice" role="status">{notice}</div>}
         <div className="template-filter-bar"><label className="template-search"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Cari template atau mata pelajaran…", "Search templates or subjects…")} aria-label={t("Cari template", "Search templates")} /></label><label><span className="sr-only">{t("Filter mata pelajaran", "Filter subject")}</span><select value={subject} onChange={(event) => setSubject(event.target.value)}><option value="">{t("Semua mata pelajaran", "All subjects")}</option>{[...new Set([...SUBJECTS, ...templates.map((item) => item.subject)])].sort().map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label><span className="sr-only">{t("Filter kelas", "Filter grade")}</span><select value={grade} onChange={(event) => setGrade(event.target.value)}><option value="">{t("Semua kelas", "All grades")}</option>{grades.map((item) => <option key={item} value={item}>{item}</option>)}</select></label></div>
-        {loading ? <Spinner label={t("Memuat template…", "Loading templates…")} /> : error ? <div className="template-error"><Icon name="alert" size={20} /><h2>{t("Template gagal dimuat", "Failed to load templates")}</h2><p>{error}</p><button className="btn btn-outline" onClick={() => void loadList()}>{t("Coba lagi", "Try again")}</button></div> : (
+        {loading ? <Spinner label={t("Memuat template…", "Loading templates…")} /> : error ? <div className="template-error"><Icon name="alert" size={20} /><h2>{t("Template gagal dimuat", "Failed to load templates")}</h2><p>{error}</p><button type="button" className="btn btn-outline" onClick={() => void loadList()}>{t("Coba lagi", "Try again")}</button></div> : (
           <>
-            {user && ownedTemplates.length > 0 && <section className="template-section"><div className="template-section-heading"><div><h2>{t("Template saya", "My templates")}</h2><p>{t("Kelola template yang kamu buat.", "Manage templates you created.")}</p></div><span>{ownedTemplates.length}</span></div><div className="template-grid">{ownedTemplates.map((template) => <TemplateCard key={template.id} template={template} busy={actionBusy === template.id} onOpen={() => navigate(`/template/${template.slug}`)} onUse={() => void useTemplate(template)} onEdit={() => openEdit(template)} onDuplicate={() => void runTemplateAction(template, "duplicate")} onDelete={() => void runTemplateAction(template, "delete")} onPublish={() => void runTemplateAction(template, "publish")} onVisibility={() => void runTemplateAction(template, "visibility")} onCopy={() => void runTemplateAction(template, "copy")} canManage />)}</div></section>}
-            <section className="template-section"><div className="template-section-heading"><div><h2>{query || subject || grade ? t("Hasil pencarian", "Search results") : t("Template siap pakai", "Ready-to-use templates")}</h2><p>{t("Semua template bisa diedit lagi setelah digunakan.", "All templates can be edited further after use.")}</p></div><span>{publicTemplates.length}</span></div>{publicTemplates.length ? <div className="template-grid">{publicTemplates.map((template) => <TemplateCard key={template.id} template={template} busy={actionBusy === template.id} onOpen={() => navigate(`/template/${template.slug}`)} onUse={() => void useTemplate(template)} onEdit={() => openEdit(template)} onDuplicate={() => void runTemplateAction(template, "duplicate")} onDelete={() => void runTemplateAction(template, "delete")} onPublish={() => void runTemplateAction(template, "publish")} onVisibility={() => void runTemplateAction(template, "visibility")} onCopy={() => void runTemplateAction(template, "copy")} canManage={Boolean(user && template.ownerId === user.id && !template.isBuiltin)} />)}</div> : <EmptyState icon="search" title={t("Template tidak ditemukan", "No templates found")} text={t("Coba ubah kata kunci atau filter mata pelajaran dan kelas.", "Try changing your keywords or subject and grade filters.")} />}</section>
+            {user && ownedTemplates.length > 0 && <section className="template-section"><div className="template-section-heading"><div><h2>{t("Template saya", "My templates")}</h2><p>{t("Kelola template yang kamu buat.", "Manage templates you created.")}</p></div><span>{ownedTemplates.length}</span></div><div className="template-grid">{ownedTemplates.map((template) => <TemplateCard key={template.id} template={template} busy={actionBusy === template.id} onOpen={() => navigate(`/template/${template.slug}`)} onUse={() => void useTemplate(template)} onEdit={() => openEdit(template)} onDuplicate={() => void runTemplateAction(template, "duplicate")} onDelete={() => setToDelete(template)} onPublish={() => void runTemplateAction(template, "publish")} onVisibility={() => void runTemplateAction(template, "visibility")} onCopy={() => void runTemplateAction(template, "copy")} canManage />)}</div></section>}
+            <section className="template-section"><div className="template-section-heading"><div><h2>{query || subject || grade ? t("Hasil pencarian", "Search results") : t("Template siap pakai", "Ready-to-use templates")}</h2><p>{t("Semua template bisa diedit lagi setelah digunakan.", "All templates can be edited further after use.")}</p></div><span>{publicTemplates.length}</span></div>{publicTemplates.length ? <div className="template-grid">{publicTemplates.map((template) => <TemplateCard key={template.id} template={template} busy={actionBusy === template.id} onOpen={() => navigate(`/template/${template.slug}`)} onUse={() => void useTemplate(template)} onEdit={() => openEdit(template)} onDuplicate={() => void runTemplateAction(template, "duplicate")} onDelete={() => setToDelete(template)} onPublish={() => void runTemplateAction(template, "publish")} onVisibility={() => void runTemplateAction(template, "visibility")} onCopy={() => void runTemplateAction(template, "copy")} canManage={Boolean(user && template.ownerId === user.id && !template.isBuiltin)} />)}</div> : <EmptyState icon="search" title={t("Template tidak ditemukan", "No templates found")} text={t("Coba ubah kata kunci atau filter mata pelajaran dan kelas.", "Try changing your keywords or subject and grade filters.")} />}</section>
           </>
         )}
         {authLoading && <div className="template-auth-note">{t("Memeriksa sesi akun…", "Checking account session…")}</div>}
       </div>
       {formOpen && <TemplateFormModal form={form} editing={editing} saving={saving} slugTouched={slugTouched} onSlugEdited={() => setSlugTouched(true)} onChange={changeForm} onClose={() => setFormOpen(false)} onSubmit={saveTemplate} />}
+      {toDelete && <DeleteTemplateModal template={toDelete} deleting={deleting} onClose={() => !deleting && setToDelete(null)} onConfirm={() => void confirmDeleteTemplate()} />}
     </main>
   );
 }
@@ -227,8 +250,46 @@ function TemplateCard({
   return <article className="template-card">
     <button type="button" className="template-card-main" onClick={onOpen}>
       <span className="template-card-icon"><Icon name="file" size={19} /></span><div className="template-card-copy"><div className="template-card-meta"><span>{template.subject}</span>{template.isBuiltin ? <em>{t("Bawaan", "Built-in")}</em> : <em>{template.status === "published" ? t("Terbit", "Published") : t("Draf", "Draft")}</em>}</div><h3>{template.name}</h3><p>{template.description || t("Template ulangan yang dapat disesuaikan.", "Customizable exam template.")}</p><div className="template-tags"><span>{template.gradeLevel || t("Kelas fleksibel", "Any grade")}</span><span>{template.questionCount} {t("soal", "questions")}</span><span>{template.durationMin} {t("menit", "min")}</span></div></div><Icon name="chevron" size={16} /></button>
-    <div className="template-card-actions"><button className="btn btn-primary btn-sm" onClick={onUse} disabled={busy}><Icon name="plus" size={14} /> {busy ? t("Menyiapkan…", "Preparing…") : t("Gunakan", "Use")}</button>{canManage ? <><button className="btn btn-outline btn-sm" onClick={onEdit} disabled={busy}>{t("Edit", "Edit")}</button><button className="btn btn-outline btn-sm" onClick={onPublish} disabled={busy}>{template.status === "published" ? t("Jadikan draf", "Set draft") : t("Terbitkan", "Publish")}</button><button className="btn btn-outline btn-sm" onClick={onVisibility} disabled={busy}>{template.visibility === "public" ? t("Privat", "Private") : t("Publik", "Public")}</button><button className="btn btn-outline btn-sm" onClick={onDuplicate} disabled={busy}>{t("Duplikat", "Duplicate")}</button><button className="btn btn-outline btn-sm" onClick={onCopy} disabled={busy}>{t("Salin URL", "Copy URL")}</button><button className="btn btn-outline btn-sm" onClick={onDelete} disabled={busy}>{t("Hapus", "Delete")}</button></> : <button className="btn btn-outline btn-sm" onClick={onDuplicate} disabled={busy}>{t("Duplikat", "Duplicate")}</button>}</div>
+    <div className="template-card-actions"><button type="button" className="btn btn-primary btn-sm" onClick={onUse} disabled={busy}><Icon name="plus" size={14} /> {busy ? t("Menyiapkan…", "Preparing…") : t("Gunakan", "Use")}</button>{canManage ? <><button type="button" className="btn btn-outline btn-sm" onClick={onEdit} disabled={busy}>{t("Edit", "Edit")}</button><button type="button" className="btn btn-outline btn-sm" onClick={onPublish} disabled={busy}>{template.status === "published" ? t("Jadikan draf", "Set draft") : t("Terbitkan", "Publish")}</button><button type="button" className="btn btn-outline btn-sm" onClick={onVisibility} disabled={busy}>{template.visibility === "public" ? t("Privat", "Private") : t("Publik", "Public")}</button><button type="button" className="btn btn-outline btn-sm" onClick={onDuplicate} disabled={busy}>{t("Duplikat", "Duplicate")}</button><button type="button" className="btn btn-outline btn-sm" onClick={onCopy} disabled={busy}>{t("Salin URL", "Copy URL")}</button><button type="button" className="btn btn-outline btn-sm" onClick={onDelete} disabled={busy}>{t("Hapus", "Delete")}</button></> : <button type="button" className="btn btn-outline btn-sm" onClick={onDuplicate} disabled={busy}>{t("Duplikat", "Duplicate")}</button>}</div>
   </article>;
+}
+
+function DeleteTemplateModal({
+  template,
+  deleting,
+  onClose,
+  onConfirm,
+}: {
+  template: Template;
+  deleting: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = usePreferences();
+  return (
+    <Modal
+      icon="trash"
+      title={t("Hapus template?", "Delete template?")}
+      description={t("Tindakan ini tidak bisa dibatalkan.", "This action cannot be undone.")}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-outline" onClick={onClose} disabled={deleting}>
+            {t("Batal", "Cancel")}
+          </button>
+          <button type="button" className="btn btn-danger" onClick={onConfirm} disabled={deleting}>
+            {deleting ? t("Menghapus…", "Deleting…") : t("Ya, hapus", "Yes, delete")}
+          </button>
+        </>
+      }
+    >
+      <p className="modal-text">
+        {t("Template ", "Template ")}
+        <b>{template.name}</b>
+        {t(" akan dihapus permanen. Ulangan yang sudah dibuat dari template ini tidak ikut terhapus.", " will be permanently deleted. Exams already created from this template will remain intact.")}
+      </p>
+    </Modal>
+  );
 }
 
 function TemplateFormModal({
@@ -238,7 +299,7 @@ function TemplateFormModal({
   onChange: (key: keyof TemplateFormState, value: string | string[]) => void; onClose: () => void; onSubmit: (event: FormEvent) => void;
 }) {
   const { t } = usePreferences();
-  return <Modal icon="file" title={editing ? t("Edit template", "Edit template") : t("Buat template", "Create template")} description={t("Atur konfigurasi awal. Template tetap dapat disesuaikan sebelum dipublikasikan sebagai ulangan.", "Set initial defaults. Templates can still be adjusted before publishing an exam.")} onClose={() => !saving && onClose()} wide footer={<><button className="btn btn-outline" onClick={onClose} disabled={saving}>{t("Batal", "Cancel")}</button><button className="btn btn-primary" form="template-form" type="submit" disabled={saving}>{saving ? t("Menyimpan…", "Saving…") : t("Simpan template", "Save template")}</button></>}>
+  return <Modal icon="file" title={editing ? t("Edit template", "Edit template") : t("Buat template", "Create template")} description={t("Atur konfigurasi awal. Template tetap dapat disesuaikan sebelum dipublikasikan sebagai ulangan.", "Set initial defaults. Templates can still be adjusted before publishing an exam.")} onClose={() => !saving && onClose()} wide footer={<><button type="button" className="btn btn-outline" onClick={onClose} disabled={saving}>{t("Batal", "Cancel")}</button><button className="btn btn-primary" form="template-form" type="submit" disabled={saving}>{saving ? t("Menyimpan…", "Saving…") : t("Simpan template", "Save template")}</button></>}>
     <form id="template-form" className="template-form" onSubmit={onSubmit}>
       <label className="field"><span>{t("Nama template *", "Template name *")}</span><input required minLength={3} maxLength={100} value={form.name} onChange={(event) => onChange("name", event.target.value)} placeholder={t("Contoh: Matematika - Persamaan Linear", "Example: Math - Linear Equations")} /></label>
       <label className="field"><span>{t("Slug URL *", "URL slug *")}</span><input required minLength={3} maxLength={64} pattern="[a-z0-9]+(-[a-z0-9]+)*" value={form.slug} onChange={(event) => { onSlugEdited(); onChange("slug", toSlug(event.target.value)); }} placeholder="math-linear-equations" /><small>URL: {window.location.origin}/template/{form.slug || toSlug(form.name) || "template-name"}. {slugTouched ? t("Slug dapat diubah selama belum dipakai template lain.", "Slug can be changed as long as it isn't used by another template.") : t("Slug dibuat otomatis dari nama.", "Slug is generated automatically from the name.")}</small></label>

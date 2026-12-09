@@ -8,7 +8,7 @@ import { api, ApiError, type Answers, type AnswerValue, type PublicExam as Publi
 import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
 import { formatClock } from "../lib/format";
 import { useTitle } from "../lib/hooks";
-import { usePreferences } from "../lib/preferences";
+import { computeBrandText, resolveTheme, usePreferences } from "../lib/preferences";
 import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
 import NotFound from "./NotFound";
 
@@ -35,7 +35,8 @@ export function seededShuffle<T>(items: T[], seed: string) {
 }
 
 export default function PublicExam({ slug }: { slug: string }) {
-  const { t } = usePreferences();
+  const { prefs, t } = usePreferences();
+  const activeTheme = resolveTheme(prefs.theme);
   const [phase, setPhase] = useState<Phase>("loading");
   const [exam, setExam] = useState<PublicExamData | null>(null);
   const [submission, setSubmission] = useState<PublicSubmission | null>(null);
@@ -68,9 +69,10 @@ export default function PublicExam({ slug }: { slug: string }) {
   const brandStyle: CSSProperties | undefined = brand?.accent && /^#[0-9a-f]{6}$/i.test(brand.accent)
     ? ({
         "--brand": brand.accent,
+        "--brand-text": computeBrandText(brand.accent, activeTheme),
         "--brand-fill": brand.accent,
         "--brand-hover": `color-mix(in srgb, ${brand.accent} 85%, black)`,
-        "--brand-soft": `color-mix(in srgb, ${brand.accent} 16%, var(--surface))`,
+        "--brand-soft": `color-mix(in srgb, ${brand.accent} ${activeTheme === "dark" ? "18%" : "16%"}, var(--surface))`,
       } as CSSProperties)
     : undefined;
 

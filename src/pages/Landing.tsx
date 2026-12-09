@@ -811,7 +811,7 @@ export default function Landing() {
                 })}
               </div>
 
-              <div className="l-mcp-panel-inner" style={{ paddingTop: 0 }}>
+              <div className="l-mcp-panel-inner l-mcp-status-row">
                 <div
                   className={`l-mcp-status ${copyState?.status === "err" ? "l-mcp-status-err" : ""}`}
                   role="status"
@@ -876,7 +876,7 @@ export default function Landing() {
           </div>
         </section>
 
-        <section className="l-container l-section" style={{ paddingBottom: 0 }}>
+        <section className="l-container l-section l-section-cta">
           <div className="l-cta">
             <div>
               <h2>{t("Siap membuat ulangan pertama?", "Ready to create your first exam?")}</h2>

@@ -3,7 +3,7 @@ import { Icon } from "../../components/Icon";
 import { ErrorState, Spinner } from "../../components/ui";
 import { api, type ProAiConfig } from "../../lib/api";
 import { useApi, useTitle } from "../../lib/hooks";
-import { DEFAULT_ACCENT, usePreferences, type ThemeMode } from "../../lib/preferences";
+import { DEFAULT_ACCENT, isAccentReadable, usePreferences, type ThemeMode } from "../../lib/preferences";
 import { navigate } from "../../lib/router";
 import { Topbar, useShell } from "./shell";
 
@@ -46,10 +46,11 @@ export default function Settings() {
   }, [aiData]);
 
   const proActive = Boolean(aiData?.active);
+  const accentTooBright = HEX_RE.test(hexInput) && !isAccentReadable(hexInput);
 
   function applyHex(value: string) {
     setHexInput(value);
-    if (HEX_RE.test(value)) setAccent(value);
+    if (isAccentReadable(value)) setAccent(value);
   }
 
   async function saveAiConfig() {
@@ -133,7 +134,7 @@ export default function Settings() {
               </div>
             </div>
 
-            <div className="field" style={{ marginBottom: 0 }}>
+            <div className="field field-flush">
               <span>{t("Warna aksen", "Accent color")}</span>
               <div className="color-row">
                 <input
@@ -151,7 +152,7 @@ export default function Settings() {
                   aria-label={t("Kode warna hex", "Hex color code")}
                 />
               </div>
-              <div className="swatches" style={{ marginTop: 4 }}>
+              <div className="swatches swatches-spaced">
                 {PRESETS.map((color) => (
                   <button
                     key={color}
@@ -163,6 +164,21 @@ export default function Settings() {
                   />
                 ))}
               </div>
+              {accentTooBright ? (
+                <small className="text-bad" role="alert">
+                  {t(
+                    "Warna terlalu terang sehingga teks tombol sulit dibaca. Pilih warna yang lebih gelap.",
+                    "Color is too bright for readable button text. Pick a darker shade.",
+                  )}
+                </small>
+              ) : (
+                <small>
+                  {t(
+                    "Pilih warna yang cukup gelap agar teks putih pada tombol tetap terbaca jelas.",
+                    "Choose a dark enough shade so white button text stays clearly readable.",
+                  )}
+                </small>
+              )}
             </div>
           </section>
 
@@ -196,7 +212,7 @@ export default function Settings() {
 
             {aiData && (
               <>
-                <div className="toggle-row" style={{ borderTop: 0, paddingTop: 0 }}>
+                <div className="toggle-row toggle-row-first">
                   <div>
                     <strong>{t("Aktifkan topik percakapan kustom", "Enable custom conversation topic")}</strong>
                     <span>
@@ -210,6 +226,7 @@ export default function Settings() {
                     type="button"
                     role="switch"
                     aria-checked={aiEnabled}
+                    aria-label={t("Aktifkan topik percakapan kustom", "Enable custom conversation topic")}
                     className={`toggle ${aiEnabled ? "toggle-on" : ""}`}
                     disabled={!proActive || savingAi}
                     onClick={() => setAiEnabled((value) => !value)}
@@ -218,7 +235,7 @@ export default function Settings() {
                   </button>
                 </div>
 
-                <label className="field" style={{ marginTop: 14 }}>
+                <label className="field field-spaced">
                   <span>
                     {t("Panduan & topik percakapan AI (Markdown / README.md)", "AI topic & instructions (Markdown / README.md)")}
                   </span>

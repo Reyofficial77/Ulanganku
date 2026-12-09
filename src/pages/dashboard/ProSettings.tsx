@@ -3,7 +3,7 @@ import { Brand, Icon } from "../../components/Icon";
 import { ErrorState, Spinner } from "../../components/ui";
 import { api, type ProBranding } from "../../lib/api";
 import { useApi, useTitle } from "../../lib/hooks";
-import { usePreferences } from "../../lib/preferences";
+import { computeBrandText, isAccentReadable, resolveTheme, usePreferences } from "../../lib/preferences";
 import { navigate } from "../../lib/router";
 import { uploadImage } from "../../lib/questions";
 import { Topbar, useShell } from "./shell";
@@ -15,7 +15,8 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const DEFAULT_ACCENT = "#1b78c8";
 
 export default function ProSettings() {
-  const { t } = usePreferences();
+  const { prefs, t } = usePreferences();
+  const activeTheme = resolveTheme(prefs.theme);
   useTitle(`${t("Fitur PRO", "PRO Features")} - Ulanganku`, true);
   const { notify } = useShell();
   const { data, error, loading, reload } = useApi<Data>("/pro/branding");
@@ -35,6 +36,7 @@ export default function ProSettings() {
 
   const active = Boolean(data?.active);
   const safeAccent = HEX.test(accent) ? accent : DEFAULT_ACCENT;
+  const accentTooBright = HEX.test(accent) && !isAccentReadable(accent);
 
   async function pickLogo(file: File | undefined) {
     if (!file) return;
@@ -74,9 +76,10 @@ export default function ProSettings() {
 
   const previewStyle = {
     "--brand": safeAccent,
+    "--brand-text": computeBrandText(safeAccent, activeTheme),
     "--brand-fill": safeAccent,
     "--brand-hover": `color-mix(in srgb, ${safeAccent} 85%, black)`,
-    "--brand-soft": `color-mix(in srgb, ${safeAccent} 16%, var(--surface))`,
+    "--brand-soft": `color-mix(in srgb, ${safeAccent} ${activeTheme === "dark" ? "18%" : "16%"}, var(--surface))`,
   } as CSSProperties;
 
   return (
@@ -141,7 +144,16 @@ export default function ProSettings() {
                     <button key={color} type="button" className={`swatch${safeAccent.toLowerCase() === color ? " swatch-on" : ""}`} style={{ background: color }} aria-label={`${t("Warna", "Color")} ${color}`} disabled={!active} onClick={() => setAccent(color)} />
                   ))}
                 </div>
-                <small>{t("Warna yang terlalu terang akan ditolak agar teks tombol tetap terbaca.", "Overly bright colors will be rejected so button text stays readable.")}</small>
+                {accentTooBright ? (
+                  <small className="text-bad" role="alert">
+                    {t(
+                      "Warna ini terlalu terang sehingga teks tombol sulit dibaca dan akan ditolak saat disimpan.",
+                      "This color is too bright for readable button text and will be rejected on save.",
+                    )}
+                  </small>
+                ) : (
+                  <small>{t("Warna yang terlalu terang akan ditolak agar teks tombol tetap terbaca.", "Overly bright colors will be rejected so button text stays readable.")}</small>
+                )}
               </div>
 
               <button className="btn btn-primary" onClick={save} disabled={!active || saving}>
