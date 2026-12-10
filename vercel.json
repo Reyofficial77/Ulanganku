@@ -53,7 +53,7 @@
       ]
     },
     {
-      "source": "/(.*\\.(png|jpg|jpeg|gif|svg|ico|woff2|woff|webmanifest))",
+      "source": "/(.*)\\.(png|jpg|jpeg|gif|svg|ico|woff2|woff|webmanifest)",
       "headers": [
         {
           "key": "Cache-Control",
