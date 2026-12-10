@@ -5,8 +5,11 @@ import { ErrorState } from "../../components/ui";
 import { api, type ProAiConfig } from "../../lib/api";
 import { useApi, useTitle } from "../../lib/hooks";
 import { DEFAULT_ACCENT, isAccentReadable, usePreferences, type ThemeMode } from "../../lib/preferences";
-import { navigate } from "../../lib/router";
+import { navigate, useLocation } from "../../lib/router";
+import { testUserGeminiApiKey, useUserGeminiApiKey } from "../../lib/user-gemini";
 import { Topbar, useShell } from "./shell";
+
+type SettingsTab = "appearance" | "assistant";
 
 const PRESETS = ["#1b78c8", "#0f766e", "#15803d", "#b45309", "#be123c", "#6d28d9", "#334155"];
 const HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -31,6 +34,29 @@ export default function Settings() {
   const { prefs, setTheme, setAccent, resetAppearance, t } = usePreferences();
   useTitle(`${t("Pengaturan", "Settings")} - Ulanganku`, true);
   const { notify } = useShell();
+  const { params } = useLocation();
+
+  const initialTab = (): SettingsTab => {
+    const q = (params.get("tab") ?? "").toLowerCase();
+    const hash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "").toLowerCase() : "";
+    if (q === "asisten" || q === "assistant" || hash === "asisten" || hash === "assistant") return "assistant";
+    return "appearance";
+  };
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  useEffect(() => {
+    const q = (params.get("tab") ?? "").toLowerCase();
+    if (q === "asisten" || q === "assistant") setActiveTab("assistant");
+  }, [params]);
+
+  const { apiKey: storedGeminiKey, hasApiKey, maskedApiKey, saveApiKey, clearApiKey } = useUserGeminiApiKey();
+  const [geminiKeyInput, setGeminiKeyInput] = useState(storedGeminiKey);
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTestResult, setKeyTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    setGeminiKeyInput(storedGeminiKey);
+  }, [storedGeminiKey]);
 
   const [hexInput, setHexInput] = useState(prefs.accent);
   useEffect(() => setHexInput(prefs.accent), [prefs.accent]);
@@ -79,6 +105,40 @@ export default function Settings() {
     }
   }
 
+  function handleSaveGeminiKey() {
+    const cleaned = geminiKeyInput.trim();
+    saveApiKey(cleaned);
+    setKeyTestResult(null);
+    if (cleaned) {
+      notify(t("GEMINI_API_KEY disimpan secara lokal di browser.", "GEMINI_API_KEY saved locally in your browser."));
+    } else {
+      notify(t("GEMINI_API_KEY dikosongkan. Bantuan AI kembali memakai bawaan Ulanganku.", "GEMINI_API_KEY cleared. AI Help now uses Ulanganku's default key."));
+    }
+  }
+
+  function handleClearGeminiKey() {
+    clearApiKey();
+    setGeminiKeyInput("");
+    setKeyTestResult(null);
+    notify(t("GEMINI_API_KEY dihapus. Bantuan AI memakai bawaan Ulanganku.", "GEMINI_API_KEY removed. AI Help now uses Ulanganku's default key."));
+  }
+
+  async function handleTestGeminiKey() {
+    const candidate = geminiKeyInput.trim();
+    if (!candidate) {
+      setKeyTestResult({ ok: false, message: t("Masukkan GEMINI_API_KEY terlebih dahulu.", "Please enter a GEMINI_API_KEY first.") });
+      return;
+    }
+    setTestingKey(true);
+    setKeyTestResult(null);
+    try {
+      const res = await testUserGeminiApiKey(candidate);
+      setKeyTestResult({ ok: res.ok, message: res.message });
+    } finally {
+      setTestingKey(false);
+    }
+  }
+
   const themes: { id: ThemeMode; label: string; icon: "sun" | "moon" | "monitor" }[] = [
     { id: "light", label: t("Terang", "Light"), icon: "sun" },
     { id: "dark", label: t("Gelap", "Dark"), icon: "moon" },
@@ -97,7 +157,32 @@ export default function Settings() {
           </div>
         </section>
 
+        <div className="settings-tabs-bar">
+          <div className="tabs" role="tablist" aria-label={t("Kategori pengaturan", "Settings categories")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "appearance"}
+              className={activeTab === "appearance" ? "tab tab-on" : "tab"}
+              onClick={() => setActiveTab("appearance")}
+            >
+              <Icon name="sun" size={14} /> {t("Tampilan", "Appearance")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "assistant"}
+              className={activeTab === "assistant" ? "tab tab-on" : "tab"}
+              onClick={() => setActiveTab("assistant")}
+            >
+              <Icon name="sparkle" size={14} /> {t("Asisten", "Assistant")}
+              {hasApiKey && <span>BYOK</span>}
+            </button>
+          </div>
+        </div>
+
         <div className="settings-stack">
+          {activeTab === "appearance" && (
           <section className="panel">
             <div className="panel-heading">
               <div>
@@ -182,8 +267,81 @@ export default function Settings() {
               )}
             </div>
           </section>
+          )}
 
-          <section className="panel">
+          {activeTab === "assistant" && (
+            <>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>GEMINI_API_KEY</h2>
+                    <p>
+                      {t(
+                        "Opsional. Gunakan API key Gemini milikmu sendiri untuk fitur Bantuan AI. Jika tidak diisi, Bantuan AI tetap memakai GEMINI_API_KEY bawaan Ulanganku.",
+                        "Optional. Use your own Gemini API key for AI Help. If left blank, AI Help continues using Ulanganku's built-in GEMINI_API_KEY.",
+                      )}
+                    </p>
+                  </div>
+                  <em className={`badge ${hasApiKey ? "badge-done" : ""}`}>
+                    {hasApiKey ? t("Key pribadi aktif", "Custom key active") : t("Bawaan Ulanganku", "Ulanganku default")}
+                  </em>
+                </div>
+
+                <div className="notice" role="note">
+                  <Icon name="shield" size={16} />
+                  <span>
+                    {t(
+                      "Privasi terjaga: isi API key disensor saat dimasukkan, hanya disimpan di browser perangkat ini, dan dikirim langsung ke Google Gemini API — tidak pernah dikirim atau disimpan di server Ulanganku.",
+                      "Privacy first: your API key is masked when typed, stored only in this browser, and sent directly to the Google Gemini API — never sent to or stored on Ulanganku servers.",
+                    )}
+                  </span>
+                </div>
+
+                <label className="field">
+                  <span>GEMINI_API_KEY <small>({t("opsional", "optional")})</small></span>
+                  <input
+                    type="password"
+                    className="plain-input"
+                    name="gemini_api_key_local"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    placeholder={t("Masukkan GEMINI_API_KEY dari Google AI Studio...", "Enter your GEMINI_API_KEY from Google AI Studio...")}
+                    value={geminiKeyInput}
+                    onChange={(e) => {
+                      setGeminiKeyInput(e.target.value);
+                      if (keyTestResult) setKeyTestResult(null);
+                    }}
+                  />
+                  <small>
+                    {hasApiKey
+                      ? t(`Tersimpan di browser: ${maskedApiKey}. Kosongkan lalu simpan atau klik Hapus untuk kembali ke bawaan Ulanganku.`, `Saved in browser: ${maskedApiKey}. Clear and save or click Remove to revert to Ulanganku's default.`)
+                      : t("Dapatkan API key gratis di Google AI Studio (aistudio.google.com). Kosongkan jika ingin memakai bawaan Ulanganku.", "Get a free API key from Google AI Studio (aistudio.google.com). Leave blank to use Ulanganku's default.")}
+                  </small>
+                </label>
+
+                {keyTestResult && (
+                  <div className={`notice ${keyTestResult.ok ? "" : "notice-danger"}`} role="status">
+                    <Icon name={keyTestResult.ok ? "check" : "alert"} size={16} />
+                    <span>{keyTestResult.message}</span>
+                  </div>
+                )}
+
+                <div className="settings-key-actions">
+                  <button type="button" className="btn btn-primary" onClick={handleSaveGeminiKey} disabled={testingKey}>
+                    <Icon name="check" size={15} /> {t("Simpan GEMINI_API_KEY", "Save GEMINI_API_KEY")}
+                  </button>
+                  <button type="button" className="btn btn-outline" onClick={() => void handleTestGeminiKey()} disabled={testingKey || !geminiKeyInput.trim()}>
+                    <Icon name="sparkle" size={15} /> {testingKey ? t("Menguji...", "Testing...") : t("Uji koneksi", "Test connection")}
+                  </button>
+                  {hasApiKey && (
+                    <button type="button" className="btn btn-danger-outline" onClick={handleClearGeminiKey} disabled={testingKey}>
+                      <Icon name="trash" size={15} /> {t("Hapus & pakai bawaan", "Remove & use default")}
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              <section className="panel">
             <div className="panel-heading">
               <div>
                 <h2>{t("Konfigurasi AI (Khusus PRO)", "AI Configuration (PRO Only)")}</h2>
@@ -269,6 +427,8 @@ export default function Settings() {
               </>
             )}
           </section>
+            </>
+          )}
         </div>
       </div>
     </>

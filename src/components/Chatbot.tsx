@@ -6,6 +6,7 @@ import { useApi } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
 import { Link } from "../lib/router";
 import { extensionFor, fileToBase64, uploadName } from "../lib/upload";
+import { chatWithUserGeminiKey, useUserGeminiApiKey, type DirectChatFile } from "../lib/user-gemini";
 
 type SentAttachment = { name: string; kind: "image" | "doc" };
 type ChatMessage = {
@@ -153,6 +154,7 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const { user } = useAuth();
+  const { apiKey: userGeminiKey, hasApiKey: hasUserGeminiKey } = useUserGeminiApiKey();
   // Status PRO perlu diketahui juga saat chatbot dibuka dari landing page.
   // Pembuatan soal tetap berjalan lewat endpoint PRO yang memvalidasi akses di server.
   const { data: pro, setData: setPro } = useApi<ProStatus>(user && open ? "/pro/status" : null);
@@ -501,8 +503,8 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
   }
 
   /** Ganti nama SEBELUM dikirim ke server (nama asli dari perangkat tidak ikut terkirim). */
-  async function prepareUploads(items: PendingAttachment[]): Promise<{ files: { name: string; data: string }[]; sent: SentAttachment[] }> {
-    const files: { name: string; data: string }[] = [];
+  async function prepareUploads(items: PendingAttachment[]): Promise<{ files: { name: string; data: string; mimeType: string }[]; sent: SentAttachment[] }> {
+    const files: { name: string; data: string; mimeType: string }[] = [];
     const sent: SentAttachment[] = [];
     let total = 0;
     for (const item of items) {
@@ -512,14 +514,15 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
         const name = uploadName("image/jpeg", item.file.name);
         const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
         total += (base64.length * 3) / 4;
-        files.push({ name, data: base64 });
+        files.push({ name, data: base64, mimeType: "image/jpeg" });
         sent.push({ name, kind: "image" });
       } else {
         const ext = extensionFor(item.file.type, item.file.name);
-        const name = uploadName(item.file.type || DOC_MIME[ext] || "", item.file.name);
+        const mimeType = item.file.type || DOC_MIME[ext] || "text/plain";
+        const name = uploadName(mimeType, item.file.name);
         const base64 = await fileToBase64(item.file);
         total += item.file.size;
-        files.push({ name, data: base64 });
+        files.push({ name, data: base64, mimeType });
         sent.push({ name, kind: "doc" });
       }
     }
@@ -647,7 +650,7 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
           method: "POST", body: {
             prompt: content,
             ...(canChooseModel && selectedModel ? { model: selectedModel } : {}),
-            ...(uploads.files.length ? { files: uploads.files } : {}),
+            ...(uploads.files.length ? { files: uploads.files.map(({ name, data }) => ({ name, data })) } : {}),
           },
         });
         activeJobRef.current = started.jobId;
@@ -660,6 +663,23 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
         return;
       }
       const history = nextMessages.slice(-10);
+
+      // Jika user mengatur GEMINI_API_KEY pribadi, panggil Google Gemini API langsung dari browser.
+      // API key tidak pernah dikirim ke server Ulanganku.
+      if (hasUserGeminiKey) {
+        const directFiles: DirectChatFile[] = uploads.files.map(({ name, data, mimeType }) => ({ name, data, mimeType }));
+        const direct = await chatWithUserGeminiKey({
+          apiKey: userGeminiKey,
+          messages: history.map((message) => ({ role: message.role, content: message.content })),
+          files: directFiles,
+          preferredModel: canChooseModel ? selectedModel : undefined,
+        });
+        setMessages([...nextMessages, { role: "assistant", content: direct.reply }]);
+        outgoing.forEach((item) => { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); });
+        if (outgoing.length) setPendingFiles([]);
+        return;
+      }
+
       const result = await api<{
         reply?: string;
         docs?: { name: string; text: string }[];
@@ -672,7 +692,9 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
             content: message.content,
             ...(message.docs?.length ? { docs: message.docs } : {}),
             // Lampiran baru hanya menyertai pesan terakhir; nama file di sini sudah diganti.
-            ...(index === history.length - 1 && uploads.files.length ? { files: uploads.files } : {}),
+            ...(index === history.length - 1 && uploads.files.length
+              ? { files: uploads.files.map(({ name, data }) => ({ name, data })) }
+              : {}),
           })),
           ...(canChooseModel && selectedModel ? { model: selectedModel } : {}),
         },
@@ -733,7 +755,23 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
           </header>
 
           <div className="chatbot-messages" role="log" aria-label={t("Percakapan", "Conversation")}>
-            <div className="chatbot-note">{t("AI dapat membuat kesalahan. Jangan kirim kata sandi atau API key.", "AI can make mistakes. Do not share passwords or API keys.")}</div>
+            <div className="chatbot-note">
+              {hasUserGeminiKey ? (
+                <>
+                  {t(
+                    "Menggunakan GEMINI_API_KEY pribadi (langsung ke Google Gemini, tidak dikirim ke server Ulanganku).",
+                    "Using your personal GEMINI_API_KEY (direct to Google Gemini, never sent to Ulanganku servers).",
+                  )}{" "}
+                  {user && (
+                    <Link to="/dashboard/pengaturan?tab=asisten" className="text-link">
+                      {t("Atur", "Manage")}
+                    </Link>
+                  )}
+                </>
+              ) : (
+                t("AI dapat membuat kesalahan. Jangan kirim kata sandi atau API key.", "AI can make mistakes. Do not share passwords or API keys.")
+              )}
+            </div>
             {messages.length === 0 && (
               <div className="chatbot-message chatbot-assistant chatbot-welcome">
                 {context === "landing"
