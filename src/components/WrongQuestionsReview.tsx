@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from "react";
 import { Icon } from "./Icon";
 import MarkdownContent, { FractionText } from "./MarkdownContent";
+import NoCopy from "./NoCopy";
 import type { WrongQuestionReview } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 import { getFormatLabel } from "../lib/questions";
@@ -188,26 +189,29 @@ export default function WrongQuestionsReview({
             </div>
 
             {item.story && (
-              <div className="story-box">
+              <NoCopy className="story-box">
                 <MarkdownContent content={item.story} disableLinks />
-              </div>
+              </NoCopy>
             )}
 
             {item.image && (
-              <img
-                className="question-image"
-                src={item.image}
-                alt={`${t("Gambar soal", "Question image")} ${displayNumber}`}
-                loading="lazy"
-              />
+              <NoCopy>
+                <img
+                  className="question-image"
+                  src={item.image}
+                  alt={`${t("Gambar soal", "Question image")} ${displayNumber}`}
+                  loading="lazy"
+                  draggable={false}
+                />
+              </NoCopy>
             )}
 
-            <div className="question-text">
+            <NoCopy className="question-text">
               <MarkdownContent
                 content={item.text || t("Teks soal belum ditulis", "Question text not written yet")}
                 disableLinks
               />
-            </div>
+            </NoCopy>
 
             {isChoiceFormat && (
               <>

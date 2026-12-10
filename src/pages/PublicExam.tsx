@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../components/Icon";
 import MarkdownContent, { FractionText } from "../components/MarkdownContent";
+import NoCopy from "../components/NoCopy";
 import { FormPanelSkeleton, PageSkeleton, Skeleton, StudentExamSkeleton } from "../components/Skeleton";
 import { Modal } from "../components/ui";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
@@ -586,9 +587,13 @@ function Runner({
                 </span>
                 {missing && <span className="sq-required">{t("Wajib dijawab", "Required")}</span>}
               </div>
-              {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
-              {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
-              <div className="question-text"><MarkdownContent content={question.text} disableLinks /></div>
+              {question.story && <NoCopy className="story-box"><MarkdownContent content={question.story} disableLinks /></NoCopy>}
+              {question.image && (
+                <NoCopy>
+                  <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" draggable={false} />
+                </NoCopy>
+              )}
+              <NoCopy className="question-text"><MarkdownContent content={question.text} disableLinks /></NoCopy>
               <AnswerInput
                 question={question}
                 disabled={timeUp || submitting}
