@@ -173,7 +173,7 @@ export function Avatar({ name, picture, size = 36 }: { name: string; picture?: s
       .map((part) => part[0]?.toUpperCase())
       .join("") || "?";
   return picture ? (
-    <img className="avatar-img" src={picture} alt="" width={size} height={size} referrerPolicy="no-referrer" />
+    <img className="avatar-img" src={picture} alt="" width={size} height={size} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
   ) : (
     <span className="avatar-fallback" style={{ width: size, height: size, fontSize: size * 0.36 }}>
       {label}

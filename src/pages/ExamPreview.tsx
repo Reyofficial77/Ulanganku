@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../components/Icon";
 import MarkdownContent from "../components/MarkdownContent";
-import { Modal, Spinner } from "../components/ui";
-import WrongQuestionsReview from "../components/WrongQuestionsReview";
+import { FormPanelSkeleton, PageSkeleton, StudentExamSkeleton } from "../components/Skeleton";
+import { Modal } from "../components/ui";
 import {
   api,
   ApiError,
@@ -19,8 +19,10 @@ import { useTitle } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
 import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
 import { Link, navigate } from "../lib/router";
-import NotFound from "./NotFound";
 import { AnswerInput, Intro, seededShuffle } from "./PublicExam";
+
+const WrongQuestionsReview = lazy(() => import("../components/WrongQuestionsReview"));
+const NotFound = lazy(() => import("./NotFound"));
 
 type PreviewPhase = "loading" | "notfound" | "error" | "intro" | "exam" | "result";
 
@@ -339,10 +341,12 @@ export default function ExamPreview({ id }: { id: string }) {
 
   if (phase === "notfound") {
     return (
-      <NotFound
-        title={t("Ulangan tidak ditemukan", "Exam not found")}
-        text={t("Ulangan ini tidak tersedia atau bukan milik akunmu.", "This exam is unavailable or does not belong to your account.")}
-      />
+      <Suspense fallback={<PageSkeleton fullScreen />}>
+        <NotFound
+          title={t("Ulangan tidak ditemukan", "Exam not found")}
+          text={t("Ulangan ini tidak tersedia atau bukan milik akunmu.", "This exam is unavailable or does not belong to your account.")}
+        />
+      </Suspense>
     );
   }
 
@@ -404,8 +408,8 @@ export default function ExamPreview({ id }: { id: string }) {
       </header>
 
       <main className="student-container">
-        {publicExam?.banner && phase === "intro" && <img className="exam-banner" src={publicExam.banner} alt="" />}
-        {phase === "loading" && <Spinner />}
+        {publicExam?.banner && phase === "intro" && <img className="exam-banner" src={publicExam.banner} alt="" loading="lazy" decoding="async" />}
+        {phase === "loading" && <StudentExamSkeleton />}
 
         {phase === "error" && (
           <div className="student-card center">
@@ -556,18 +560,20 @@ export default function ExamPreview({ id }: { id: string }) {
               </div>
             </div>
             {publicExam.showWrongQuestions && (
-              <WrongQuestionsReview
-                items={previewResult.wrongQuestions}
-                questionOrder={questionOrder}
-                note={
-                  previewResult.pendingAi > 0
-                    ? t(
-                        "Soal isian/uraian yang salah juga akan tampil di sini setelah dinilai AI pada ujian asli.",
-                        "Wrong short-answer/essay questions will also appear here after AI grading in a real exam.",
-                      )
-                    : undefined
-                }
-              />
+              <Suspense fallback={<FormPanelSkeleton rows={3} />}>
+                <WrongQuestionsReview
+                  items={previewResult.wrongQuestions}
+                  questionOrder={questionOrder}
+                  note={
+                    previewResult.pendingAi > 0
+                      ? t(
+                          "Soal isian/uraian yang salah juga akan tampil di sini setelah dinilai AI pada ujian asli.",
+                          "Wrong short-answer/essay questions will also appear here after AI grading in a real exam.",
+                        )
+                      : undefined
+                  }
+                />
+              </Suspense>
             )}
           </>
         )}

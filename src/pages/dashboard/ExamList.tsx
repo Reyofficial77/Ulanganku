@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icon";
-import { EmptyState, ErrorState, Modal, Spinner, StatusBadge } from "../../components/ui";
+import { ExamListSkeleton } from "../../components/Skeleton";
+import { EmptyState, ErrorState, Modal, StatusBadge } from "../../components/ui";
 import { api, type ExamStatus, type ExamSummary } from "../../lib/api";
 import { formatDateShort, formatNumber, timeAgo } from "../../lib/format";
 import { copyText, useApi, useTitle } from "../../lib/hooks";
@@ -84,7 +85,7 @@ export default function ExamList({ mode }: { mode: "exams" | "results" }) {
           </div>
         </section>
 
-        {loading && !data && <Spinner />}
+        {loading && !data && <ExamListSkeleton />}
         {error && !data && <ErrorState message={error.message} onRetry={reload} />}
 
         {data && (

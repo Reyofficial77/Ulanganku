@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Brand, Icon } from "../components/Icon";
-import { Spinner } from "../components/ui";
+import { FormPanelSkeleton, PageSkeleton } from "../components/Skeleton";
 import { useAuth } from "../lib/auth";
 import { api, type ProOrder } from "../lib/api";
 import { formatNumber } from "../lib/format";
@@ -46,11 +46,7 @@ export default function ProCheckout() {
   }
 
   if (loading || !user) {
-    return (
-      <div className="splash" role="status">
-        <span className="spinner" aria-hidden="true" /> {t("Memuat...", "Loading...")}
-      </div>
-    );
+    return <PageSkeleton fullScreen label={t("Memuat...", "Loading...")} />;
   }
 
   const order = data?.order;
@@ -73,7 +69,7 @@ export default function ProCheckout() {
           </>
         )}
 
-        {orderId && orderLoading && !order && <Spinner label={t("Memuat pesanan...", "Loading order...")} />}
+        {orderId && orderLoading && !order && <FormPanelSkeleton rows={2} />}
 
         {orderId && error && !order && (
           <div className="notice notice-danger" role="alert">

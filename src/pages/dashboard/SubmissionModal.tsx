@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import MarkdownContent, { FractionText } from "../../components/MarkdownContent";
-import { Modal, Spinner } from "../../components/ui";
+import { SubmissionModalSkeleton } from "../../components/Skeleton";
+import { Modal } from "../../components/ui";
 import { api, type SubmissionDetail } from "../../lib/api";
 import { formatBanDuration, formatNumber } from "../../lib/format";
 import { usePreferences } from "../../lib/preferences";
@@ -150,7 +151,7 @@ export default function SubmissionModal({
         )
       }
     >
-      {!data && !error && <Spinner />}
+      {!data && !error && <SubmissionModalSkeleton />}
       {error && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
       {saved && <div className="notice"><Icon name="check" size={16} /><span>{t("Penilaian tersimpan dan nilai akhir diperbarui.", "Grades saved and final score updated.")}</span></div>}
       {aiGrading && data && (

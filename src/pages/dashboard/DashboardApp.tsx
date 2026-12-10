@@ -1,25 +1,22 @@
 import { lazy, Suspense, useEffect } from "react";
+import { PageSkeleton } from "../../components/Skeleton";
 import { useAuth } from "../../lib/auth";
 import { useTitle } from "../../lib/hooks";
 import { usePreferences } from "../../lib/preferences";
 import { navigate, useLocation } from "../../lib/router";
-import NotFound from "../NotFound";
 import { Shell } from "./shell";
 
 const Editor = lazy(() => import("./Editor"));
 const ExamList = lazy(() => import("./ExamList"));
 const Home = lazy(() => import("./Home"));
+const NotFound = lazy(() => import("../NotFound"));
 const ProSettings = lazy(() => import("./ProSettings"));
 const Results = lazy(() => import("./Results"));
 const Settings = lazy(() => import("./Settings"));
 
 function DashboardPageFallback() {
   const { t } = usePreferences();
-  return (
-    <div className="spinner-wrap" role="status" aria-live="polite">
-      <span className="spinner" aria-hidden="true" /> {t("Memuat halaman...", "Loading page...")}
-    </div>
-  );
+  return <PageSkeleton label={t("Memuat halaman...", "Loading page...")} />;
 }
 
 export default function DashboardApp({ segments }: { segments: string[] }) {
@@ -40,11 +37,7 @@ export default function DashboardApp({ segments }: { segments: string[] }) {
   }, [loading, user, pathname, search]);
 
   if (loading || !user) {
-    return (
-      <div className="splash" role="status">
-        <span className="spinner" aria-hidden="true" /> {t("Memuat dashboard...", "Loading dashboard...")}
-      </div>
-    );
+    return <PageSkeleton fullScreen label={t("Memuat dashboard...", "Loading dashboard...")} />;
   }
 
   const [section, id, extra] = segments;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
-import { Avatar, EmptyState, ErrorState, Modal, Spinner, StatusBadge } from "../../components/ui";
+import { DashboardHomeSkeleton } from "../../components/Skeleton";
+import { Avatar, EmptyState, ErrorState, Modal, StatusBadge } from "../../components/ui";
 import { api, type DashboardData } from "../../lib/api";
 import { formatDateLong, formatNumber, greeting, timeAgo } from "../../lib/format";
 import { useApi } from "../../lib/hooks";
@@ -86,7 +87,7 @@ export default function Home({ name }: { name: string }) {
           </div>
         </section>
 
-        {loading && !data && <Spinner />}
+        {loading && !data && <DashboardHomeSkeleton />}
         {error && !data && <ErrorState message={error.message} onRetry={reload} />}
 
         {data && data.stats.totalExams === 0 && (

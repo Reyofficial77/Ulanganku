@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../../components/Icon";
-import { ErrorState, Spinner } from "../../components/ui";
+import { FormPanelSkeleton } from "../../components/Skeleton";
+import { ErrorState } from "../../components/ui";
 import { api, type ProBranding } from "../../lib/api";
 import { useApi, useTitle } from "../../lib/hooks";
 import { computeBrandText, isAccentReadable, resolveTheme, usePreferences } from "../../lib/preferences";
@@ -94,7 +95,7 @@ export default function ProSettings() {
           </div>
         </section>
 
-        {loading && !data && <Spinner />}
+        {loading && !data && <FormPanelSkeleton rows={4} />}
         {error && !data && <ErrorState message={error.message} onRetry={reload} />}
 
         {data && !active && (

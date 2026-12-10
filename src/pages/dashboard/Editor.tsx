@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "../../components/Icon";
-import { ErrorState, Modal, Spinner, StatusBadge } from "../../components/ui";
+import { EditorSkeleton } from "../../components/Skeleton";
+import { ErrorState, Modal, StatusBadge } from "../../components/ui";
 import { api, type Exam, type ProStatus, type Question } from "../../lib/api";
 import { kindLabel, blankQuestion, isComplete, getKindMeta, uploadImage } from "../../lib/questions";
 import { slugify } from "../../lib/format";
@@ -150,7 +151,7 @@ export default function Editor({ id }: { id: string }) {
     return (
       <>
         <Topbar title="Editor" />
-        <div className="page-content"><Spinner /></div>
+        <div className="page-content"><EditorSkeleton /></div>
       </>
     );
   }

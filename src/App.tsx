@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
+import { PageSkeleton } from "./components/Skeleton";
 import { AuthProvider } from "./lib/auth";
 import { usePreferences } from "./lib/preferences";
 import { useLocation } from "./lib/router";
@@ -22,12 +23,7 @@ const RESERVED = new Set([
 
 function RouteFallback() {
   const { t } = usePreferences();
-  return (
-    <main className="route-loading" role="status" aria-live="polite">
-      <span className="spinner" aria-hidden="true" />
-      <span>{t("Memuat halaman...", "Loading page...")}</span>
-    </main>
-  );
+  return <PageSkeleton fullScreen label={t("Memuat halaman...", "Loading page...")} />;
 }
 
 function safeDecode(segment: string) {

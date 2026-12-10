@@ -270,3 +270,7 @@ export async function uploadImage(file: File, options?: ImageUploadOptions): Pro
   const { url } = await api<{ url: string }>("/images", { body: { dataUrl, filename } });
   return url;
 }
+
+export function hasJavanesePrompt(text: string): boolean {
+  return /aksara\s+jawa|hanacaraka|carakan|[\uA980-\uA9DF]/i.test(text);
+}

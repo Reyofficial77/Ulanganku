@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Brand, Icon } from "../components/Icon";
-import JavaneseKeyboard, { hasJavanesePrompt } from "../components/JavaneseKeyboard";
 import MarkdownContent, { FractionText } from "../components/MarkdownContent";
-import { Modal, Spinner } from "../components/ui";
-import WrongQuestionsReview from "../components/WrongQuestionsReview";
+import { FormPanelSkeleton, PageSkeleton, Skeleton, StudentExamSkeleton } from "../components/Skeleton";
+import { Modal } from "../components/ui";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
-import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
+import { getFormatLabel, hasJavanesePrompt, isPublicQuestionAnswered } from "../lib/questions";
 import { formatBanDuration, formatClock } from "../lib/format";
 import { useTitle } from "../lib/hooks";
 import { computeBrandText, resolveTheme, usePreferences } from "../lib/preferences";
 import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
-import NotFound from "./NotFound";
+
+const JavaneseKeyboard = lazy(() => import("../components/JavaneseKeyboard"));
+const WrongQuestionsReview = lazy(() => import("../components/WrongQuestionsReview"));
+const NotFound = lazy(() => import("./NotFound"));
 
 type Phase = "loading" | "notfound" | "closed" | "intro" | "exam" | "terminated" | "result" | "error";
 
@@ -124,7 +126,11 @@ export default function PublicExam({ slug }: { slug: string }) {
   }, [slug, applyStart]);
 
   if (phase === "notfound") {
-    return <NotFound title={t("Ulangan tidak ditemukan", "Exam not found")} text={t("Tautan ini tidak aktif atau sudah dihapus oleh guru. Periksa kembali tautan yang kamu terima.", "This link is inactive or was deleted by the teacher. Please check the link you received.")} />;
+    return (
+      <Suspense fallback={<PageSkeleton fullScreen />}>
+        <NotFound title={t("Ulangan tidak ditemukan", "Exam not found")} text={t("Tautan ini tidak aktif atau sudah dihapus oleh guru. Periksa kembali tautan yang kamu terima.", "This link is inactive or was deleted by the teacher. Please check the link you received.")} />
+      </Suspense>
+    );
   }
 
   return (
@@ -136,8 +142,8 @@ export default function PublicExam({ slug }: { slug: string }) {
       </header>
 
       <main className="student-container">
-        {exam?.banner && phase === "intro" && <img className="exam-banner" src={exam.banner} alt="" />}
-        {phase === "loading" && <Spinner />}
+        {exam?.banner && phase === "intro" && <img className="exam-banner" src={exam.banner} alt="" loading="lazy" decoding="async" />}
+        {phase === "loading" && <StudentExamSkeleton />}
 
         {phase === "error" && (
           <div className="student-card center">
@@ -694,14 +700,16 @@ export function AnswerInput({
           onChange={(event) => onChange(event.target.value)}
         />
         {showJavaKeyboard && (
-          <JavaneseKeyboard
-            value={text}
-            onChange={(next) => onChange(next)}
-            inputRef={shortInputRef}
-            maxLength={300}
-            defaultOpen
-            disabled={disabled}
-          />
+          <Suspense fallback={<Skeleton width="100%" height={40} radius={8} style={{ marginTop: 10 }} />}>
+            <JavaneseKeyboard
+              value={text}
+              onChange={(next) => onChange(next)}
+              inputRef={shortInputRef}
+              maxLength={300}
+              defaultOpen
+              disabled={disabled}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -722,15 +730,17 @@ export function AnswerInput({
         />
         <div className="char-count">{text.length} / 5000</div>
         {questionNeedsJava && (
-          <JavaneseKeyboard
-            value={text}
-            onChange={(next) => onChange(next)}
-            inputRef={essayInputRef}
-            multiline
-            maxLength={5000}
-            defaultOpen
-            disabled={disabled}
-          />
+          <Suspense fallback={<Skeleton width="100%" height={40} radius={8} style={{ marginTop: 10 }} />}>
+            <JavaneseKeyboard
+              value={text}
+              onChange={(next) => onChange(next)}
+              inputRef={essayInputRef}
+              multiline
+              maxLength={5000}
+              defaultOpen
+              disabled={disabled}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -927,7 +937,9 @@ function Result({ slug, exam, submission, onSubmissionUpdate, onRetake }: {
         )}
       </div>
       {result && result.pending === 0 && result.showWrongQuestions && result.wrongQuestions !== null && (
-        <WrongQuestionsReview items={result.wrongQuestions} questionOrder={questionOrder} />
+        <Suspense fallback={<FormPanelSkeleton rows={3} />}>
+          <WrongQuestionsReview items={result.wrongQuestions} questionOrder={questionOrder} />
+        </Suspense>
       )}
     </>
   );

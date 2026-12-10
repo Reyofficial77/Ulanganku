@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../../components/Icon";
-import { ErrorState, Spinner } from "../../components/ui";
+import { FormPanelSkeleton } from "../../components/Skeleton";
+import { ErrorState } from "../../components/ui";
 import { api, type ProAiConfig } from "../../lib/api";
 import { useApi, useTitle } from "../../lib/hooks";
 import { DEFAULT_ACCENT, isAccentReadable, usePreferences, type ThemeMode } from "../../lib/preferences";
@@ -195,7 +196,7 @@ export default function Settings() {
               </div>
             </div>
 
-            {aiLoading && !aiData && <Spinner />}
+            {aiLoading && !aiData && <FormPanelSkeleton rows={2} />}
             {aiError && !aiData && <ErrorState message={aiError.message} onRetry={reloadAi} />}
 
             {aiData && !proActive && (

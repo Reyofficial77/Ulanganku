@@ -1,14 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
-import { Avatar, EmptyState, ErrorState, Modal, Spinner, StatusBadge } from "../../components/ui";
+import { ResultsSkeleton, SubmissionModalSkeleton } from "../../components/Skeleton";
+import { Avatar, EmptyState, ErrorState, Modal, StatusBadge } from "../../components/ui";
 import { api, type ResultsData } from "../../lib/api";
 import { downloadCsv, formatBanDuration, formatClock, formatNumber, slugify, timeAgo } from "../../lib/format";
 import { copyText, useApi, useTitle } from "../../lib/hooks";
 import { usePreferences } from "../../lib/preferences";
 import { Link } from "../../lib/router";
-import SubmissionModal from "./SubmissionModal";
-import TerminateSessionModal from "./TerminateSessionModal";
 import { Topbar, useShell } from "./shell";
+
+const SubmissionModal = lazy(() => import("./SubmissionModal"));
+const TerminateSessionModal = lazy(() => import("./TerminateSessionModal"));
+
+type ParticipantFilter = "all" | "done" | "working" | "disconnected";
+const PARTICIPANTS_PER_PAGE = 10;
+
+function matchesParticipantFilter(state: ResultsData["submissions"][number]["state"], filter: ParticipantFilter) {
+  if (filter === "all") return true;
+  if (filter === "disconnected") return state === "disconnected" || state === "terminated";
+  return state === filter;
+}
+
+function buildPageNumbers(current: number, total: number): (number | "ellipsis")[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages: (number | "ellipsis")[] = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push("ellipsis");
+  for (let p = start; p <= end; p += 1) pages.push(p);
+  if (end < total - 1) pages.push("ellipsis");
+  pages.push(total);
+  return pages;
+}
 
 export default function Results({ id }: { id: string }) {
   const { t } = usePreferences();
@@ -24,6 +47,8 @@ export default function Results({ id }: { id: string }) {
   const { data, error, loading, reload } = useApi<ResultsData>(`/exams/${id}/results`, 5000);
   const { notify } = useShell();
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<ParticipantFilter>("all");
+  const [page, setPage] = useState(1);
   const [viewId, setViewId] = useState<string | null>(null);
   const [terminateTarget, setTerminateTarget] = useState<ResultsData["submissions"][number] | null>(null);
   const [unbanTarget, setUnbanTarget] = useState<ResultsData["submissions"][number] | null>(null);
@@ -32,7 +57,32 @@ export default function Results({ id }: { id: string }) {
   const [aiGradeError, setAiGradeError] = useState("");
   const autoGradedExamRef = useRef<string | null>(null);
   const gradingLockRef = useRef(false);
+  const scoresPanelRef = useRef<HTMLElement>(null);
   useTitle(`${data?.exam.title ?? t("Hasil", "Results")} - Ulanganku`, true);
+
+  useEffect(() => {
+    setPage(1);
+  }, [id, query, statusFilter]);
+
+  const submissionsList = data?.submissions ?? [];
+  const filterCounts = useMemo(() => {
+    let done = 0;
+    let working = 0;
+    let disconnected = 0;
+    for (const s of submissionsList) {
+      if (s.state === "done") done += 1;
+      else if (s.state === "working") working += 1;
+      else disconnected += 1;
+    }
+    return { all: submissionsList.length, done, working, disconnected };
+  }, [submissionsList]);
+
+  const filtered = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    return submissionsList.filter(
+      (s) => matchesParticipantFilter(s.state, statusFilter) && (!keyword || s.studentName.toLowerCase().includes(keyword)),
+    );
+  }, [submissionsList, statusFilter, query]);
 
   const runExamAiGrading = useCallback(async () => {
     if (gradingLockRef.current) return;
@@ -83,7 +133,7 @@ export default function Results({ id }: { id: string }) {
     return (
       <>
         <Topbar title={t("Hasil & Analitik", "Results & Analytics")} />
-        <div className="page-content"><Spinner /></div>
+        <div className="page-content"><ResultsSkeleton /></div>
       </>
     );
   }
@@ -92,9 +142,29 @@ export default function Results({ id }: { id: string }) {
   const now = new Date(data.serverNow).getTime();
   const live = exam.status === "published";
   const shareUrl = exam.slug ? `${window.location.origin}/${exam.slug}` : "";
-  const filtered = submissions.filter((s) => s.studentName.toLowerCase().includes(query.trim().toLowerCase()));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PARTICIPANTS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * PARTICIPANTS_PER_PAGE;
+  const pageItems = filtered.slice(pageStart, pageStart + PARTICIPANTS_PER_PAGE);
+  const pageNumbers = buildPageNumbers(currentPage, totalPages);
+  const filterTabs: { key: ParticipantFilter; label: string }[] = [
+    { key: "all", label: t("Semua", "All") },
+    { key: "done", label: t("Selesai", "Done") },
+    { key: "working", label: t("Mengerjakan", "In progress") },
+    { key: "disconnected", label: t("Terputus", "Disconnected") },
+  ];
   const maxCount = Math.max(1, ...distribution.map((bucket) => bucket.count));
   const percentDone = summary.joined ? Math.round((summary.submitted / summary.joined) * 100) : 0;
+
+  function goToPage(next: number) {
+    const clamped = Math.max(1, Math.min(totalPages, next));
+    setPage(clamped);
+    const panel = scoresPanelRef.current;
+    if (panel) {
+      const rect = panel.getBoundingClientRect();
+      if (rect.top < 72) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
 
   function exportCsv() {
     downloadCsv(`${t("nilai", "scores")}-${slugify(exam.title) || "exam"}.csv`, [
@@ -211,7 +281,7 @@ export default function Results({ id }: { id: string }) {
         </section>
 
         <div className="results-layout">
-          <section className="panel">
+          <section className="panel" ref={scoresPanelRef}>
             <div className="list-toolbar">
               <div>
                 <h2>{t("Nilai peserta", "Student scores")}</h2>
@@ -223,6 +293,33 @@ export default function Results({ id }: { id: string }) {
               </label>
             </div>
 
+            {submissions.length > 0 && (
+              <div className="results-filter-bar">
+                <div className="tabs" role="tablist" aria-label={t("Filter status peserta", "Filter participant status")}>
+                  {filterTabs.map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={statusFilter === tab.key}
+                      className={statusFilter === tab.key ? "tab tab-on" : "tab"}
+                      onClick={() => setStatusFilter(tab.key)}
+                    >
+                      {tab.label} <span>{filterCounts[tab.key]}</span>
+                    </button>
+                  ))}
+                </div>
+                <span className="results-filter-summary">
+                  {filtered.length === 0
+                    ? t("0 peserta", "0 participants")
+                    : t(
+                        `Menampilkan ${pageStart + 1}–${Math.min(pageStart + PARTICIPANTS_PER_PAGE, filtered.length)} dari ${filtered.length} peserta`,
+                        `Showing ${pageStart + 1}–${Math.min(pageStart + PARTICIPANTS_PER_PAGE, filtered.length)} of ${filtered.length} participants`,
+                      )}
+                </span>
+              </div>
+            )}
+
             {submissions.length === 0 ? (
               <EmptyState
                 icon="users"
@@ -231,10 +328,29 @@ export default function Results({ id }: { id: string }) {
                 action={shareUrl && live ? <button className="btn btn-primary" onClick={copyLink}><Icon name="copy" size={15} /> {t("Salin tautan", "Copy link")}</button> : undefined}
               />
             ) : filtered.length === 0 ? (
-              <EmptyState icon="search" title={t("Murid tidak ditemukan", "Student not found")} text={t("Coba kata kunci lain.", "Try another keyword.")} />
+              <EmptyState
+                icon="search"
+                title={query.trim() ? t("Murid tidak ditemukan", "Student not found") : t("Tidak ada peserta pada filter ini", "No participants in this filter")}
+                text={query.trim() || statusFilter !== "all" ? t("Coba ubah kata kunci pencarian atau pilih filter status lain.", "Try changing your search keyword or selecting another status filter.") : t("Coba kata kunci lain.", "Try another keyword.")}
+                action={
+                  statusFilter !== "all" || query.trim() ? (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => {
+                        setStatusFilter("all");
+                        setQuery("");
+                      }}
+                    >
+                      {t("Tampilkan semua peserta", "Show all participants")}
+                    </button>
+                  ) : undefined
+                }
+              />
             ) : (
-              <div className="participant-list">
-                {filtered.map((s) => {
+              <>
+                <div className="participant-list">
+                  {pageItems.map((s) => {
                   const bannedUntilMs = s.bannedUntil ? new Date(s.bannedUntil).getTime() : 0;
                   const banSecondsLeft = Math.max(0, Math.ceil((bannedUntilMs - now) / 1000));
                   const isTerminated = s.state === "terminated";
@@ -311,7 +427,53 @@ export default function Results({ id }: { id: string }) {
                     </article>
                   );
                 })}
-              </div>
+                </div>
+
+                {totalPages > 1 && (
+                  <nav className="pagination" aria-label={t("Navigasi halaman nilai peserta", "Student scores pagination")}>
+                    <span className="pagination-info">
+                      {t(`Halaman ${currentPage} dari ${totalPages}`, `Page ${currentPage} of ${totalPages}`)}
+                    </span>
+                    <div className="pagination-controls">
+                      <button
+                        type="button"
+                        className="pagination-btn"
+                        disabled={currentPage <= 1}
+                        onClick={() => goToPage(currentPage - 1)}
+                        aria-label={t("Halaman sebelumnya", "Previous page")}
+                      >
+                        <span className="pagination-prev-icon" aria-hidden="true"><Icon name="chevron" size={14} /></span>
+                        <span className="hide-xs">{t("Sebelumnya", "Prev")}</span>
+                      </button>
+                      {pageNumbers.map((item, idx) =>
+                        item === "ellipsis" ? (
+                          <span className="pagination-ellipsis" key={`e-${idx}`} aria-hidden="true">…</span>
+                        ) : (
+                          <button
+                            key={item}
+                            type="button"
+                            className={item === currentPage ? "pagination-btn pagination-btn-on" : "pagination-btn"}
+                            aria-current={item === currentPage ? "page" : undefined}
+                            onClick={() => goToPage(item)}
+                          >
+                            {item}
+                          </button>
+                        ),
+                      )}
+                      <button
+                        type="button"
+                        className="pagination-btn"
+                        disabled={currentPage >= totalPages}
+                        onClick={() => goToPage(currentPage + 1)}
+                        aria-label={t("Halaman berikutnya", "Next page")}
+                      >
+                        <span className="hide-xs">{t("Berikutnya", "Next")}</span>
+                        <Icon name="chevron" size={14} />
+                      </button>
+                    </div>
+                  </nav>
+                )}
+              </>
             )}
           </section>
 
@@ -346,24 +508,42 @@ export default function Results({ id }: { id: string }) {
         </div>
       </div>
 
-      {viewId && <SubmissionModal examId={exam.id} submissionId={viewId} onClose={() => setViewId(null)} onSaved={reload} />}
+      {viewId && (
+        <Suspense
+          fallback={
+            <Modal wide icon="file" title={t("Jawaban murid", "Student answers")} onClose={() => setViewId(null)}>
+              <SubmissionModalSkeleton />
+            </Modal>
+          }
+        >
+          <SubmissionModal examId={exam.id} submissionId={viewId} onClose={() => setViewId(null)} onSaved={reload} />
+        </Suspense>
+      )}
 
       {terminateTarget && (
-        <TerminateSessionModal
-          examId={exam.id}
-          student={terminateTarget}
-          onClose={() => setTerminateTarget(null)}
-          onTerminated={(studentName, banMinutes) => {
-            notify(
-              t(
-                `Sesi ${studentName} diputus dan diban selama ${formatBanDuration(banMinutes)}.`,
-                `${studentName}'s session was terminated and banned for ${formatBanDuration(banMinutes)}.`,
-              ),
-            );
-            setTerminateTarget(null);
-            reload();
-          }}
-        />
+        <Suspense
+          fallback={
+            <Modal icon="ban" danger title={t("Putuskan sesi murid", "Terminate student session")} onClose={() => setTerminateTarget(null)}>
+              <SubmissionModalSkeleton />
+            </Modal>
+          }
+        >
+          <TerminateSessionModal
+            examId={exam.id}
+            student={terminateTarget}
+            onClose={() => setTerminateTarget(null)}
+            onTerminated={(studentName, banMinutes) => {
+              notify(
+                t(
+                  `Sesi ${studentName} diputus dan diban selama ${formatBanDuration(banMinutes)}.`,
+                  `${studentName}'s session was terminated and banned for ${formatBanDuration(banMinutes)}.`,
+                ),
+              );
+              setTerminateTarget(null);
+              reload();
+            }}
+          />
+        </Suspense>
       )}
 
       {unbanTarget && (

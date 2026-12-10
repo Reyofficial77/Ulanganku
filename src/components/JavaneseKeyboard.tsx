@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { usePreferences } from "../lib/preferences";
+export { hasJavanesePrompt } from "../lib/questions";
 
 const NOTO_JAVANESE_LINK_ID = "ulanganku-noto-javanese";
 const NOTO_JAVANESE_HREF = "https://fonts.googleapis.com/css2?family=Noto+Sans+Javanese:wght@400;600;700&display=swap";
-
-export function hasJavanesePrompt(text: string): boolean {
-  return /aksara\s+jawa|hanacaraka|carakan|[\uA980-\uA9DF]/i.test(text);
-}
 
 type KeyDef = {
   glyph: string;
