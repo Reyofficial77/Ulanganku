@@ -6,7 +6,7 @@ import { useApi } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
 import { Link } from "../lib/router";
 import { extensionFor, fileToBase64, uploadName } from "../lib/upload";
-import { chatWithUserGeminiKey, useUserGeminiApiKey, type DirectChatFile } from "../lib/user-gemini";
+import { chatWithUserGeminiKey, useUserGeminiApiKeys, type DirectChatFile } from "../lib/user-gemini";
 
 type SentAttachment = { name: string; kind: "image" | "doc" };
 type ChatMessage = {
@@ -154,7 +154,8 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const { user } = useAuth();
-  const { apiKey: userGeminiKey, hasApiKey: hasUserGeminiKey } = useUserGeminiApiKey();
+  const { apiKeys: userGeminiKeys, hasApiKey: hasUserGeminiKey } = useUserGeminiApiKeys();
+  const userGeminiKey = userGeminiKeys[0] ?? "";
   // Status PRO perlu diketahui juga saat chatbot dibuka dari landing page.
   // Pembuatan soal tetap berjalan lewat endpoint PRO yang memvalidasi akses di server.
   const { data: pro, setData: setPro } = useApi<ProStatus>(user && open ? "/pro/status" : null);
@@ -664,12 +665,13 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
       }
       const history = nextMessages.slice(-10);
 
-      // Jika user mengatur GEMINI_API_KEY pribadi, panggil Google Gemini API langsung dari browser.
+      // Jika user mengatur API key pribadi, panggil Google Gemini API langsung dari browser.
       // API key tidak pernah dikirim ke server Ulanganku.
       if (hasUserGeminiKey) {
         const directFiles: DirectChatFile[] = uploads.files.map(({ name, data, mimeType }) => ({ name, data, mimeType }));
         const direct = await chatWithUserGeminiKey({
           apiKey: userGeminiKey,
+          apiKeys: userGeminiKeys,
           messages: history.map((message) => ({ role: message.role, content: message.content })),
           files: directFiles,
           preferredModel: canChooseModel ? selectedModel : undefined,
@@ -759,8 +761,8 @@ export default function Chatbot({ context = "dashboard", initialOpen = false }: 
               {hasUserGeminiKey ? (
                 <>
                   {t(
-                    "Menggunakan GEMINI_API_KEY pribadi (langsung ke Google Gemini, tidak dikirim ke server Ulanganku).",
-                    "Using your personal GEMINI_API_KEY (direct to Google Gemini, never sent to Ulanganku servers).",
+                    "Menggunakan API key pribadi (langsung ke Google Gemini, tidak dikirim ke server Ulanganku).",
+                    "Using your personal API key (direct to Google Gemini, never sent to Ulanganku servers).",
                   )}{" "}
                   {user && (
                     <Link to="/dashboard/pengaturan?tab=asisten" className="text-link">

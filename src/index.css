@@ -811,8 +811,11 @@ select.select {
 .story-box { margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font-size: 14.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-image { display: block; max-width: 100%; max-height: 360px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; object-fit: contain; }
 .question-text { margin: 0 0 14px; }
-/* Blok soal khusus murid: teks pertanyaan/cerita/gambar tidak bisa disalin. */
-.no-copy { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* Blok soal khusus murid: label, soal, cerita, gambar & opsi jawaban tidak bisa diblok/copy.
+   Pengecualian: jawaban ber-input teks (singkat/isi/angka/uraian) tetap bisa diketik & diblok. */
+.no-copy, .no-copy *, .no-copy *::before, .no-copy *::after { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.no-copy input, .no-copy textarea, .no-copy select, .no-copy .allow-copy, .no-copy .allow-copy * { -webkit-user-select: text; user-select: text; }
+.no-copy .plain-input, .no-copy .question-input, .no-copy .essay-input, .no-copy .java-script-input, .no-copy .char-count { -webkit-user-select: text; user-select: text; }
 .no-copy img { -webkit-user-drag: none; }
 .essay-input { min-height: 150px; font-weight: 500; }
 .char-count { margin-top: 6px; text-align: right; font-size: 12px; color: var(--faint); }
@@ -1226,6 +1229,11 @@ select.select {
 .settings-stack .panel { margin-bottom: 0; }
 .settings-tabs-bar { max-width: 820px; margin-bottom: 16px; }
 .settings-key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.api-key-list { display: flex; flex-direction: column; gap: 8px; }
+.api-key-row { display: flex; align-items: stretch; gap: 8px; }
+.api-key-row .plain-input { flex: 1; min-width: 0; }
+.api-key-add-btn { flex: 0 0 40px; width: 40px; min-height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 18px; line-height: 1; }
+.api-key-guide a { color: var(--brand-text); font-weight: 700; }
 .theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .theme-option { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 13.5px; font-weight: 700; }
 .theme-option:hover { border-color: var(--brand); color: var(--ink); }

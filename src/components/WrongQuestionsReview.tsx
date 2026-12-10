@@ -181,6 +181,7 @@ export default function WrongQuestionsReview({
         const conclusion = hasConclusion ? null : renderConclusion();
 
         return (
+          <NoCopy>
           <article className="review-item" key={item.id}>
             <div className="review-head">
               <span className="question-number">{displayNumber}</span>
@@ -189,13 +190,12 @@ export default function WrongQuestionsReview({
             </div>
 
             {item.story && (
-              <NoCopy className="story-box">
+              <div className="story-box">
                 <MarkdownContent content={item.story} disableLinks />
-              </NoCopy>
+              </div>
             )}
 
             {item.image && (
-              <NoCopy>
                 <img
                   className="question-image"
                   src={item.image}
@@ -203,15 +203,14 @@ export default function WrongQuestionsReview({
                   loading="lazy"
                   draggable={false}
                 />
-              </NoCopy>
             )}
 
-            <NoCopy className="question-text">
+            <div className="question-text">
               <MarkdownContent
                 content={item.text || t("Teks soal belum ditulis", "Question text not written yet")}
                 disableLinks
               />
-            </NoCopy>
+            </div>
 
             {isChoiceFormat && (
               <>
@@ -345,6 +344,7 @@ export default function WrongQuestionsReview({
               )
             )}
           </article>
+          </NoCopy>
         );
       })}
     </section>

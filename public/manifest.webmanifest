@@ -1,0 +1,15 @@
+{
+  "name": "Ulanganku - Ulangan Online untuk Sekolah",
+  "short_name": "Ulanganku",
+  "description": "Buat ulangan digital untuk guru dan sekolah, bagikan lewat satu tautan, dan pantau hasilnya secara realtime.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#4aa8ee",
+  "background_color": "#f6f8fb",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

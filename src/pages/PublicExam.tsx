@@ -579,6 +579,7 @@ function Runner({
           return (
             <fieldset className={`student-question${missing ? " student-question-missing" : ""}`} id={`sq-${question.id}`} key={question.id} disabled={timeUp || submitting}>
               <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
+              <NoCopy>
               <div className="sq-head">
                 <span className="question-number">{index + 1}</span>
                 <span className="sq-meta">
@@ -587,19 +588,16 @@ function Runner({
                 </span>
                 {missing && <span className="sq-required">{t("Wajib dijawab", "Required")}</span>}
               </div>
-              {question.story && <NoCopy className="story-box"><MarkdownContent content={question.story} disableLinks /></NoCopy>}
-              {question.image && (
-                <NoCopy>
-                  <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" draggable={false} />
-                </NoCopy>
-              )}
-              <NoCopy className="question-text"><MarkdownContent content={question.text} disableLinks /></NoCopy>
+              {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
+              {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" draggable={false} />}
+              <div className="question-text"><MarkdownContent content={question.text} disableLinks /></div>
               <AnswerInput
                 question={question}
                 disabled={timeUp || submitting}
                 value={answers[question.id]}
                 onChange={(value) => choose(question.id, value)}
               />
+              </NoCopy>
             </fieldset>
           );
         })}
