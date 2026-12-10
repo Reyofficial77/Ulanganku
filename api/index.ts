@@ -31,6 +31,7 @@ import {
   SUMMARY_SQL,
   buildWrongQuestionsReview,
   getUnansweredQuestionIds,
+  getUnansweredRequiredQuestionIds,
   gradeSubmission,
   hydrateQuestions,
   num,
@@ -985,6 +986,9 @@ async function createExam(ctx: Ctx, userId: string) {
     throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
   }
   const shuffle = typeof body.shuffle === "boolean" ? body.shuffle : false;
+  const shuffleAnswers = typeof body.shuffleAnswers === "boolean" ? body.shuffleAnswers : false;
+  const requiredMode = body.requiredMode === "custom" ? "custom" : "all";
+  const teacherNote = String(body.teacherNote ?? "").trim().slice(0, 2000);
   const showScore = typeof body.showScore === "boolean" ? body.showScore : true;
   const showWrongQuestions = typeof body.showWrongQuestions === "boolean" ? body.showWrongQuestions : false;
   const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : false;
@@ -1026,9 +1030,9 @@ async function createExam(ctx: Ctx, userId: string) {
   }
 
   const rows = await q(
-    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, shuffle, show_score, show_wrong_questions, allow_retake, max_attempts, banner_url, questions)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING *`,
-    [userId, title, className, durationMin, instructions, shuffle, showScore, showWrongQuestions, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
+    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, teacher_note, shuffle, shuffle_answers, required_mode, show_score, show_wrong_questions, allow_retake, max_attempts, banner_url, questions)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING *`,
+    [userId, title, className, durationMin, instructions, teacherNote, shuffle, shuffleAnswers, requiredMode, showScore, showWrongQuestions, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
   );
   return json(ctx.res, 201, { exam: { ...toExam(rows[0]), participants: 0 } });
 }
@@ -1060,6 +1064,9 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
     throw new HttpError(400, "Durasi harus antara 1 dan 600 menit.");
   }
   const shuffle = typeof body.shuffle === "boolean" ? body.shuffle : current.shuffle;
+  const shuffleAnswers = typeof body.shuffleAnswers === "boolean" ? body.shuffleAnswers : current.shuffleAnswers;
+  const requiredMode = body.requiredMode === "custom" ? "custom" : body.requiredMode === "all" ? "all" : current.requiredMode;
+  const teacherNote = String(body.teacherNote ?? current.teacherNote ?? "").trim().slice(0, 2000);
   const showScore = typeof body.showScore === "boolean" ? body.showScore : current.showScore;
   const showWrongQuestions = typeof body.showWrongQuestions === "boolean" ? body.showWrongQuestions : current.showWrongQuestions;
   const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : current.allowRetake;
@@ -1093,8 +1100,8 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
 
   await q(
     `UPDATE exams SET title = $1, class_name = $2, duration_min = $3, shuffle = $4, show_score = $5,
-       allow_retake = $6, max_attempts = $7, questions = $8::jsonb, banner_url = $11, instructions = $12, show_wrong_questions = $13, updated_at = now() WHERE id = $9 AND owner_id = $10`,
-    [title, className, durationMin, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions), id, userId, bannerUrl, instructions, showWrongQuestions],
+       allow_retake = $6, max_attempts = $7, questions = $8::jsonb, banner_url = $11, instructions = $12, show_wrong_questions = $13, teacher_note = $14, shuffle_answers = $15, required_mode = $16, updated_at = now() WHERE id = $9 AND owner_id = $10`,
+    [title, className, durationMin, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions), id, userId, bannerUrl, instructions, showWrongQuestions, teacherNote, shuffleAnswers, requiredMode],
   );
   return json(ctx.res, 200, { exam: await loadExam(id, userId) });
 }
@@ -1463,7 +1470,10 @@ function publicExam(row: Record<string, any>) {
     className: exam.className,
     durationMin: exam.durationMin,
     instructions: exam.instructions,
+    teacherNote: exam.teacherNote,
     shuffle: exam.shuffle,
+    shuffleAnswers: exam.shuffleAnswers,
+    requiredMode: exam.requiredMode,
     showScore: exam.showScore,
     showWrongQuestions: exam.showWrongQuestions,
     allowRetake: exam.allowRetake,
@@ -1488,6 +1498,7 @@ function publicExam(row: Record<string, any>) {
       // Berikan urutan item yang diacak dan indeks asalnya; kunci correctOrder tidak pernah dikirim ke murid.
       orderItems: q.format === "ordering" ? (q.orderItems ?? []).map((text, index) => ({ index, text })).sort((a, b) => `${sha256(q.id + ':' + a.index)}`.localeCompare(sha256(q.id + ':' + b.index))) : undefined,
       points: q.points,
+      required: q.required,
     })),
   };
 }
@@ -1751,11 +1762,16 @@ async function publicRoutes(ctx: Ctx) {
     // Submit: jawaban terakhir dari klien hanya dipakai bila masih dalam batas waktu (+90 detik toleransi).
     const answers = Date.now() <= deadline ? incoming : sanitizeAnswers(submission.answers, questions);
     if (!timerExpired) {
-      const unanswered = getUnansweredQuestionIds(questions, answers);
+      const requiredOnly = row.required_mode === "custom";
+      const unanswered = requiredOnly
+        ? getUnansweredRequiredQuestionIds(questions, answers)
+        : getUnansweredQuestionIds(questions, answers);
       if (unanswered.length > 0) {
         throw new HttpError(
           400,
-          `Semua soal wajib dijawab sebelum mengumpulkan (${unanswered.length} soal belum dijawab lengkap).`,
+          requiredOnly
+            ? `Soal wajib belum dijawab lengkap (${unanswered.length} soal).`
+            : `Semua soal wajib dijawab sebelum mengumpulkan (${unanswered.length} soal belum dijawab lengkap).`,
         );
       }
     }

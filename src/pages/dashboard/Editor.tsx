@@ -95,8 +95,11 @@ export default function Editor({ id }: { id: string }) {
         title: current.title.trim() ? current.title : undefined,
         className: current.className,
         instructions: current.instructions,
+        teacherNote: current.teacherNote,
         durationMin: current.durationMin,
         shuffle: current.shuffle,
+        shuffleAnswers: current.shuffleAnswers,
+        requiredMode: current.requiredMode,
         showScore: current.showScore,
         showWrongQuestions: current.showWrongQuestions,
         allowRetake: current.allowRetake,
@@ -407,6 +410,7 @@ export default function Editor({ id }: { id: string }) {
             {exam.questions.map((question, qi) => (
               <QuestionCard
                 key={question.id}
+                requiredMode={exam.requiredMode}
                 question={question}
                 index={qi}
                 locked={locked}
@@ -463,6 +467,11 @@ export default function Editor({ id }: { id: string }) {
               <span>{t("Petunjuk untuk murid", "Instructions for students")}</span>
               <textarea className="plain-input exam-instructions-input" rows={3} maxLength={2000} placeholder={t("Contoh: Kerjakan secara mandiri dan baca setiap soal dengan teliti.", "Example: Work independently and read each question carefully.")} value={exam.instructions ?? ""} onChange={(event) => patch({ instructions: event.target.value })} />
             </label>
+            <label className="field">
+              <span>{t("Komentar untuk murid", "Note for students")}</span>
+              <textarea className="plain-input exam-instructions-input" rows={3} maxLength={2000} placeholder={t("Contoh: Fokus pada bab 3. Soal uraian dinilai setelah ulangan selesai.", "Example: Focus on chapter 3. Essay questions are graded after the exam ends.")} value={exam.teacherNote ?? ""} onChange={(event) => patch({ teacherNote: event.target.value })} />
+              <small>{t("Ditampilkan ke murid di awal ulangan, di bawah petunjuk pengerjaan.", "Shown to students at the start of the exam, below the instructions.")}</small>
+            </label>
             <div className="settings-subhead">{t("Pengaturan lanjutan", "Advanced settings")}</div>
             <div className="toggle-row">
               <div>
@@ -473,6 +482,27 @@ export default function Editor({ id }: { id: string }) {
                 <span />
               </button>
             </div>
+            <div className="toggle-row">
+              <div>
+                <strong>{t("Acak urutan jawaban", "Shuffle answers")}</strong>
+                <span>{t("Urutan pilihan jawaban setiap soal berbeda untuk tiap murid", "Option order differs per student for each question")}</span>
+              </div>
+              <button className={`toggle ${exam.shuffleAnswers ? "toggle-on" : ""}`} role="switch" aria-checked={exam.shuffleAnswers} aria-label={t("Acak urutan jawaban", "Shuffle answers")} onClick={() => patch({ shuffleAnswers: !exam.shuffleAnswers })}>
+                <span />
+              </button>
+            </div>
+            <div className="toggle-row">
+              <div>
+                <strong>{t("Semua soal wajib dijawab", "All questions required")}</strong>
+                <span>{exam.requiredMode === "all" ? t("Murid tidak bisa mengumpulkan sebelum semua soal dijawab", "Students cannot submit until every question is answered") : t("Hanya soal yang ditandai wajib yang harus dijawab", "Only questions marked required must be answered")}</span>
+              </div>
+              <button type="button" className={`toggle ${exam.requiredMode === "all" ? "toggle-on" : ""}`} role="switch" aria-checked={exam.requiredMode === "all"} aria-label={t("Semua soal wajib dijawab", "All questions required")} onClick={() => patch({ requiredMode: exam.requiredMode === "all" ? "custom" : "all" })}>
+                <span />
+              </button>
+            </div>
+            {exam.requiredMode === "custom" && (
+              <p className="field-hint">{t("Tandai soal wajib lewat toggle “Wajib” pada kartu soal. Soal opsional boleh dikosongkan.", "Mark required questions with the “Required” toggle on each question card. Optional questions may be left blank.")}</p>
+            )}
             <div className="toggle-row">
               <div>
                 <strong>{t("Tampilkan nilai", "Show score")}</strong>

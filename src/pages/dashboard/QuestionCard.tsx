@@ -21,6 +21,7 @@ type Props = {
   locked: boolean;
   active: boolean;
   canRemove: boolean;
+  requiredMode?: "all" | "custom";
   onChange: (question: Question) => void;
   onRemove: () => void;
   onFocus: () => void;
@@ -28,7 +29,7 @@ type Props = {
 
 const letter = (i: number) => String.fromCharCode(65 + i);
 
-export default function QuestionCard({ question, index, locked, active, canRemove, onChange, onRemove, onFocus }: Props) {
+export default function QuestionCard({ question, index, locked, active, canRemove, requiredMode, onChange, onRemove, onFocus }: Props) {
   const { t } = usePreferences();
   const [storyPreview, setStoryPreview] = useState(false);
   const [textPreview, setTextPreview] = useState(false);
@@ -84,6 +85,20 @@ export default function QuestionCard({ question, index, locked, active, canRemov
               ))}
             </select>
           </label>
+        )}
+        {requiredMode === "custom" && (
+          <button
+            type="button"
+            className={`mini-required-toggle ${question.required !== false ? "mini-required-on" : ""}`}
+            role="switch"
+            aria-checked={question.required !== false}
+            aria-label={`${t("Soal wajib dijawab", "Question required")} ${n}`}
+            disabled={locked}
+            onClick={() => set({ required: question.required === false ? true : false })}
+          >
+            <strong>{t("Wajib", "Required")}</strong>
+            <span aria-hidden="true" />
+          </button>
         )}
         <label className="mini-field mini-field-points">
           <span>{t("Bobot", "Points")}</span>

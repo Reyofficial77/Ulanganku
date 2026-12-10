@@ -37,6 +37,19 @@ export function seededShuffle<T>(items: T[], seed: string) {
   return copy;
 }
 
+/** Urutan tampil opsi untuk satu soal. Bila pengacakan jawaban aktif, urutan
+ *  ditentukan deterministik dari seed percobaan + id soal, tetapi nilai yang
+ *  disimpan selalu indeks asli (grading server tidak berubah). */
+export function getOptionOrder(question: PublicQuestion, shuffleAnswers: boolean, seed: string): number[] {
+  const count = (question.options ?? []).length;
+  const base = Array.from({ length: count }, (_, i) => i);
+  if (!shuffleAnswers || count < 2) return base;
+  // Pilihan berfrasa posisional ("Semua di atas", dsb.) tidak boleh digeser.
+  const positional = /semua\s+(di|jawaban|pilihan|pernyataan|opsi)|tidak\s+ada\s+yang\s+benar|keduanya\s+(benar|salah)|all of the above|none of the above/i;
+  if ((question.options ?? []).some((opt) => positional.test(opt))) return base;
+  return seededShuffle(base, `${seed}:${question.id}`);
+}
+
 export default function PublicExam({ slug }: { slug: string }) {
   const { prefs, t } = usePreferences();
   const activeTheme = resolveTheme(prefs.theme);
@@ -255,6 +268,7 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
       <span className="eyebrow">{t("ULANGAN", "EXAM")}</span>
       <h1>{exam.title}</h1>
       {exam.instructions?.trim() && <div className="student-instructions"><strong>{t("Petunjuk pengerjaan", "Instructions")}</strong><p>{exam.instructions}</p></div>}
+      {exam.teacherNote?.trim() && <div className="student-instructions student-teacher-note"><strong>{t("Catatan guru", "Teacher's note")}</strong><p>{exam.teacherNote}</p></div>}
       <div className="exam-meta">
         {exam.className && <span><Icon name="users" size={15} /> {t("Kelas", "Class")} {exam.className}</span>}
         <span><Icon name="file" size={15} /> {exam.questions.length} {t("soal", "questions")}</span>
@@ -287,7 +301,7 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
 
       <ul className="rules">
         <li>{t("Waktu berjalan sejak kamu menekan tombol mulai.", "The timer starts as soon as you press Start.")}</li>
-        <li>{t("Semua soal wajib dijawab sebelum mengumpulkan jawaban.", "All questions must be answered before submitting.")}</li>
+        <li>{exam.requiredMode === "custom" ? t("Soal yang ditandai wajib harus dijawab sebelum mengumpulkan. Soal lainnya boleh dikosongkan.", "Questions marked required must be answered before submitting. Others may be left blank.") : t("Semua soal wajib dijawab sebelum mengumpulkan jawaban.", "All questions must be answered before submitting.")}</li>
         <li>{t("Jawaban tersimpan otomatis. Jika terputus, buka tautan ini lagi dari perangkat yang sama.", "Answers are auto-saved. If disconnected, reopen this link on the same device.")}</li>
         <li>
           {exam.allowRetake
@@ -517,13 +531,16 @@ function Runner({
     setSaveState("saving");
   }
 
+  const requiredMode = exam.requiredMode === "custom" ? "custom" : "all";
+  const isRequired = (q: PublicQuestion) => requiredMode === "all" || q.required !== false;
   const unansweredIndices = useMemo(
     () =>
       questions.reduce<number[]>((acc, question, idx) => {
-        if (!isPublicQuestionAnswered(question, answers[question.id])) acc.push(idx);
+        if (isRequired(question) && !isPublicQuestionAnswered(question, answers[question.id])) acc.push(idx);
         return acc;
       }, []),
-    [questions, answers],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [questions, answers, requiredMode],
   );
   const unanswered = unansweredIndices.length;
   const answered = questions.length - unanswered;
@@ -575,7 +592,7 @@ function Runner({
       <div className="student-questions">
         {questions.map((question, index) => {
           const isAnswered = isPublicQuestionAnswered(question, answers[question.id]);
-          const missing = showMissing && !isAnswered && !timeUp;
+          const missing = showMissing && !isAnswered && isRequired(question) && !timeUp;
           return (
             <fieldset className={`student-question${missing ? " student-question-missing" : ""}`} id={`sq-${question.id}`} key={question.id} disabled={timeUp || submitting}>
               <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
@@ -586,7 +603,7 @@ function Runner({
                   {getFormatLabel(question.format)}
                   {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
                 </span>
-                {missing && <span className="sq-required">{t("Wajib dijawab", "Required")}</span>}
+                {missing ? <span className="sq-required">{t("Wajib dijawab", "Required")}</span> : requiredMode === "custom" && <span className={question.required === false ? "sq-optional" : "sq-required-soft"}>{question.required === false ? t("Opsional", "Optional") : t("Wajib", "Required")}</span>}
               </div>
               {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
               {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" draggable={false} />}
@@ -596,6 +613,7 @@ function Runner({
                 disabled={timeUp || submitting}
                 value={answers[question.id]}
                 onChange={(value) => choose(question.id, value)}
+                optionOrder={getOptionOrder(question, exam.shuffleAnswers, submission.id)}
               />
               </NoCopy>
             </fieldset>
@@ -607,10 +625,15 @@ function Runner({
         <div className="notice notice-danger" role="alert">
           <Icon name="alert" size={16} />
           <span>
-            {t(
-              `Semua soal wajib dijawab sebelum mengumpulkan. Masih ada ${unanswered} soal belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}.`,
-              `All questions must be answered before submitting. ${unanswered} question(s) still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}.`,
-            )}
+            {requiredMode === "custom"
+              ? t(
+                  `Soal wajib berikut belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}. Soal opsional boleh dikosongkan.`,
+                  `These required questions are still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}. Optional questions may be left blank.`,
+                )
+              : t(
+                  `Semua soal wajib dijawab sebelum mengumpulkan. Masih ada ${unanswered} soal belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+                  `All questions must be answered before submitting. ${unanswered} question(s) still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+                )}
           </span>
         </div>
       )}
@@ -675,11 +698,13 @@ export function AnswerInput({
   disabled,
   value,
   onChange,
+  optionOrder,
 }: {
   question: PublicQuestion;
   disabled: boolean;
   value: AnswerValue | undefined;
   onChange: (value: AnswerValue | undefined) => void;
+  optionOrder?: number[];
 }) {
   const { t } = usePreferences();
   const shortInputRef = useRef<HTMLInputElement | null>(null);
@@ -753,12 +778,15 @@ export function AnswerInput({
     return (
       <div className="student-options">
         <p className="muted student-answer-hint">{t("Pilih semua jawaban yang benar.", "Select all correct answers.")}</p>
-        {(question.options ?? []).map((option, index) => (
-          <label className={`student-option ${selected.includes(index) ? "student-option-on" : ""}`} key={index}>
-            <input type="checkbox" checked={selected.includes(index)} onChange={(event) => onChange(event.target.checked ? [...selected, index] : selected.filter((item) => item !== index))} />
-            <span className="option-letter">{String.fromCharCode(65 + index)}</span><span><FractionText text={option} /></span>
+        {(optionOrder ?? (question.options ?? []).map((_, i) => i)).map((originalIndex, displayPos) => {
+          const option = (question.options ?? [])[originalIndex];
+          return (
+          <label className={`student-option ${selected.includes(originalIndex) ? "student-option-on" : ""}`} key={originalIndex}>
+            <input type="checkbox" disabled={disabled} checked={selected.includes(originalIndex)} onChange={(event) => onChange(event.target.checked ? [...selected, originalIndex] : selected.filter((item) => item !== originalIndex))} />
+            <span className="option-letter">{String.fromCharCode(65 + displayPos)}</span><span><FractionText text={option} /></span>
           </label>
-        ))}
+          );
+        })}
       </div>
     );
   }
@@ -818,13 +846,16 @@ export function AnswerInput({
   }
   return (
     <div className={`student-options ${question.format === "true_false" ? "student-options-row" : ""}`}>
-      {(question.options ?? []).map((option, oi) => (
+      {(optionOrder ?? (question.options ?? []).map((_, i) => i)).map((oi, displayPos) => {
+        const option = (question.options ?? [])[oi];
+        return (
         <label className={`student-option ${value === oi ? "student-option-on" : ""}`} key={oi}>
-          <input type="radio" name={`q-${question.id}`} checked={value === oi} onChange={() => onChange(oi)} />
-          {question.format === "multiple_choice" && <span className="option-letter">{String.fromCharCode(65 + oi)}</span>}
+          <input type="radio" disabled={disabled} name={`q-${question.id}`} checked={value === oi} onChange={() => onChange(oi)} />
+          {question.format === "multiple_choice" && <span className="option-letter">{String.fromCharCode(65 + displayPos)}</span>}
           <span>{question.format === "true_false" ? (option === "Benar" ? t("Benar", "True") : option === "Salah" ? t("Salah", "False") : option) : <FractionText text={option} />}</span>
         </label>
-      ))}
+        );
+      })}
     </div>
   );
 }

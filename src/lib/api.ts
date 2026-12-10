@@ -22,6 +22,7 @@ export type Question = {
   correctOrder?: number[];
   rubric: string;
   points: number;
+  required?: boolean;
 };
 
 export type User = { id: string; email: string; name: string; picture: string | null };
@@ -49,7 +50,10 @@ export type Exam = {
   className: string;
   durationMin: number;
   instructions: string;
+  teacherNote: string;
   shuffle: boolean;
+  shuffleAnswers: boolean;
+  requiredMode: "all" | "custom";
   showScore: boolean;
   showWrongQuestions: boolean;
   allowRetake: boolean;
@@ -143,6 +147,7 @@ export type PublicQuestion = {
   image: string | null;
   options: string[];
   points: number;
+  required?: boolean;
   matchItems?: string[];
   matchOptions?: string[];
   orderItems?: { index: number; text: string }[];
@@ -159,7 +164,10 @@ export type PublicExam = {
   className: string;
   durationMin: number;
   instructions: string;
+  teacherNote: string;
   shuffle: boolean;
+  shuffleAnswers: boolean;
+  requiredMode: "all" | "custom";
   showScore: boolean;
   showWrongQuestions: boolean;
   allowRetake: boolean;

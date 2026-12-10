@@ -23,6 +23,7 @@ export type Question = {
   correctOrder?: number[];
   rubric: string;
   points: number;
+  required?: boolean;
 };
 
 export type AnswerValue = number | string | number[];
@@ -88,6 +89,7 @@ export function hydrateQuestion(raw: any): Question {
     correctOrder: ints(raw?.correctOrder, 10),
     rubric: str(raw?.rubric, 2000),
     points: Number.isInteger(raw?.points) && raw.points >= 1 ? raw.points : 1,
+    required: raw?.required === false ? false : true,
   };
 }
 
@@ -170,6 +172,7 @@ export function sanitizeQuestions(input: unknown): Question[] {
       id, kind, format, text: str(item.text, 3000), story: hasStory ? story : "", image,
       options, correctIndex, correctIndices, acceptedAnswers, explanation: str(item.explanation, 2000), matchPairs, orderItems, correctOrder,
       rubric: format === "essay" ? str(item.rubric, 2000) : "", points,
+      required: item.required === false ? false : true,
     };
   });
 }
@@ -266,6 +269,12 @@ export function isQuestionAnswered(question: Question, answer: AnswerValue | und
 
 export function getUnansweredQuestionIds(questions: Question[], answers: Answers): string[] {
   return questions.filter((question) => !isQuestionAnswered(question, answers[question.id])).map((question) => question.id);
+}
+
+export function getUnansweredRequiredQuestionIds(questions: Question[], answers: Answers): string[] {
+  return questions
+    .filter((question) => question.required !== false && !isQuestionAnswered(question, answers[question.id]))
+    .map((question) => question.id);
 }
 
 export function normalizeText(value: string) {
@@ -514,7 +523,10 @@ export function toExam(row: Record<string, any>) {
     className: row.class_name as string,
     durationMin: Number(row.duration_min),
     instructions: String(row.instructions ?? ""),
+    teacherNote: String(row.teacher_note ?? ""),
     shuffle: Boolean(row.shuffle),
+    shuffleAnswers: Boolean(row.shuffle_answers),
+    requiredMode: row.required_mode === "custom" ? ("custom" as const) : ("all" as const),
     showScore: Boolean(row.show_score),
     showWrongQuestions: Boolean(row.show_wrong_questions),
     allowRetake: Boolean(row.allow_retake),

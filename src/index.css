@@ -766,6 +766,14 @@ fieldset:disabled .student-option { cursor: default; opacity: .75; }
 .question-toolbar { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .mini-field { display: flex; flex: 1 1 200px; flex-direction: column; gap: 6px; min-width: 0; }
 .mini-field > span { font-size: 12px; font-weight: 700; color: var(--muted); }
+.mini-required-toggle { display: inline-flex; align-items: center; gap: 7px; flex: none; align-self: flex-end; padding: 7px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; }
+.mini-required-toggle span { width: 26px; height: 15px; border-radius: 99px; background: var(--line-strong); position: relative; flex: none; transition: background-color .15s; }
+.mini-required-toggle span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.mini-required-toggle.mini-required-on { border-color: var(--brand); color: var(--brand-text); background: var(--brand-soft); }
+.mini-required-toggle.mini-required-on span { background: var(--brand); }
+.mini-required-toggle.mini-required-on span::after { transform: translateX(11px); }
+.mini-required-toggle:disabled { opacity: .55; cursor: default; }
+.field-hint { font-size: 12px; line-height: 1.5; color: var(--muted); padding: 8px 0 2px; }
 .mini-field-points { flex: 0 0 96px; }
 .select { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--control-border); border-radius: var(--radius); background-color: var(--surface); font-size: 14px; font-weight: 600; outline: none; }
 select.select {
@@ -808,6 +816,8 @@ select.select {
 .sq-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .sq-meta { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .sq-required { margin-left: auto; padding: 3px 9px; border-radius: 99px; background: var(--bad-soft); color: var(--bad); font-size: 11.5px; font-weight: 700; }
+.sq-required-soft { margin-left: auto; padding: 3px 9px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-text); font-size: 11.5px; font-weight: 700; }
+.sq-optional { margin-left: auto; padding: 3px 9px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); font-size: 11.5px; font-weight: 600; }
 .story-box { margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font-size: 14.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-image { display: block; max-width: 100%; max-height: 360px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; object-fit: contain; }
 .question-text { margin: 0 0 14px; }
@@ -1174,6 +1184,7 @@ select.select {
 .exam-instructions-input:focus { outline: none; border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--focus-ring); }
 .student-instructions { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: left; font-size: 13px; }
 .student-instructions p { margin-top: 5px; color: var(--muted); line-height: 1.6; white-space: pre-wrap; }
+.student-teacher-note { border-color: var(--brand); background: var(--brand-soft); }
 .question-explanation-field { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .question-explanation-field > span small { color: var(--muted); font-weight: 500; }
 

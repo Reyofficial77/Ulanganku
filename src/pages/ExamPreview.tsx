@@ -19,7 +19,7 @@ import { useTitle } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
 import { getFormatLabel, isPublicQuestionAnswered } from "../lib/questions";
 import { Link, navigate } from "../lib/router";
-import { AnswerInput, Intro, seededShuffle } from "./PublicExam";
+import { AnswerInput, Intro, seededShuffle, getOptionOrder } from "./PublicExam";
 
 const WrongQuestionsReview = lazy(() => import("../components/WrongQuestionsReview"));
 const NotFound = lazy(() => import("./NotFound"));
@@ -37,7 +37,10 @@ function toPublicExam(exam: Exam, branding: { active: boolean; branding: ProBran
     className: exam.className,
     durationMin: exam.durationMin,
     instructions: exam.instructions,
+    teacherNote: exam.teacherNote,
     shuffle: exam.shuffle,
+    shuffleAnswers: exam.shuffleAnswers,
+    requiredMode: exam.requiredMode,
     showScore: exam.showScore,
     showWrongQuestions: exam.showWrongQuestions,
     allowRetake: exam.allowRetake,
@@ -67,6 +70,7 @@ function toPublicExam(exam: Exam, branding: { active: boolean; branding: ProBran
         ? seededShuffle((q.orderItems ?? []).map((text, index) => ({ index, text })), q.id)
         : undefined,
       points: q.points,
+      required: q.required,
     })),
   };
 }
@@ -350,13 +354,16 @@ export default function ExamPreview({ id }: { id: string }) {
     );
   }
 
+  const requiredMode = publicExam?.requiredMode === "custom" ? "custom" : "all";
+  const isRequiredPreview = (q: (typeof questions)[number]) => requiredMode === "all" || q.required !== false;
   const unansweredIndices = useMemo(
     () =>
       questions.reduce<number[]>((acc, question, idx) => {
-        if (!isPublicQuestionAnswered(question, answers[question.id])) acc.push(idx);
+        if (isRequiredPreview(question) && !isPublicQuestionAnswered(question, answers[question.id])) acc.push(idx);
         return acc;
       }, []),
-    [questions, answers],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [questions, answers, requiredMode],
   );
   const unanswered = unansweredIndices.length;
   const answered = questions.length - unanswered;
@@ -445,7 +452,7 @@ export default function ExamPreview({ id }: { id: string }) {
 
             <div className="student-questions">
               {questions.map((question, index) => {
-                const missing = showMissing && !isPublicQuestionAnswered(question, answers[question.id]) && !timeUp;
+                const missing = showMissing && !isPublicQuestionAnswered(question, answers[question.id]) && isRequiredPreview(question) && !timeUp;
                 return (
                   <fieldset className={`student-question${missing ? " student-question-missing" : ""}`} id={`sq-${question.id}`} key={question.id}>
                     <legend className="sr-only">{t("Soal", "Question")} {index + 1}</legend>
@@ -455,7 +462,7 @@ export default function ExamPreview({ id }: { id: string }) {
                         {getFormatLabel(question.format)}
                         {question.points > 1 ? ` · ${t("bobot", "points")} ${question.points}` : ""}
                       </span>
-                      {missing && <span className="sq-required">{t("Wajib dijawab", "Required")}</span>}
+                      {missing ? <span className="sq-required">{t("Wajib dijawab", "Required")}</span> : requiredMode === "custom" && <span className={question.required === false ? "sq-optional" : "sq-required-soft"}>{question.required === false ? t("Opsional", "Optional") : t("Wajib", "Required")}</span>}
                     </div>
                     {question.story && <div className="story-box"><MarkdownContent content={question.story} disableLinks /></div>}
                     {question.image && <img className="question-image" src={question.image} alt={`${t("Gambar soal", "Question image")} ${index + 1}`} loading="lazy" />}
@@ -467,6 +474,7 @@ export default function ExamPreview({ id }: { id: string }) {
                       disabled={false}
                       value={answers[question.id]}
                       onChange={(value) => choose(question.id, value)}
+                      optionOrder={getOptionOrder(question, publicExam.shuffleAnswers, `${id}-preview-${attemptSeed}`)}
                     />
                   </fieldset>
                 );
@@ -477,10 +485,15 @@ export default function ExamPreview({ id }: { id: string }) {
               <div className="notice notice-danger" role="alert">
                 <Icon name="alert" size={16} />
                 <span>
-                  {t(
-                    `Semua soal wajib dijawab sebelum mengumpulkan. Masih ada ${unanswered} soal belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}.`,
-                    `All questions must be answered before submitting. ${unanswered} question(s) still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}.`,
-                  )}
+                  {requiredMode === "custom"
+                    ? t(
+                        `Soal wajib berikut belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}. Soal opsional boleh dikosongkan.`,
+                        `These required questions are still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}. Optional questions may be left blank.`,
+                      )
+                    : t(
+                        `Semua soal wajib dijawab sebelum mengumpulkan. Masih ada ${unanswered} soal belum dijawab lengkap: nomor ${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+                        `All questions must be answered before submitting. ${unanswered} question(s) still incomplete: #${unansweredIndices.map((i) => i + 1).join(", ")}.`,
+                      )}
                 </span>
               </div>
             )}
