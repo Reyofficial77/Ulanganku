@@ -2,22 +2,237 @@ import { BUILTIN_TEMPLATES } from "./template-seeds.js";
 import { neon } from "@neondatabase/serverless";
 
 type Row = Record<string, any>;
+type NeonClient = ReturnType<typeof neon>;
+type DbTarget = "primary" | "alt";
 
-let client: ReturnType<typeof neon> | null = null;
-let ready: Promise<void> | null = null;
+const FAILOVER_COOLDOWN_MS = 10 * 60_000; // 10 menit sebelum mencoba primary lagi
+const SIZE_CHECK_INTERVAL_MS = 5 * 60_000; // Cek ukuran DB maks tiap 5 menit bila threshold aktif
 
-function getClient() {
-  if (client) return client;
-  const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-  if (!url) throw new Error("DATABASE_URL belum diatur di environment variables.");
-  client = neon(url);
-  return client;
+const FAILOVER_SQLSTATES = new Set([
+  "53100", // disk_full
+  "53200", // out_of_memory
+  "53300", // too_many_connections
+  "53400", // configuration_limit_exceeded
+  "25006", // read_only_sql_transaction
+  "08000", // connection_exception
+  "08001", // sqlclient_unable_to_establish_sqlconnection
+  "08003", // connection_does_not_exist
+  "08004", // sqlserver_rejected_establishment_of_sqlconnection
+  "08006", // connection_failure
+  "57P01", // admin_shutdown
+  "57P02", // crash_shutdown
+  "57P03", // cannot_connect_now
+]);
+
+const FAILOVER_HTTP_STATUSES = new Set([402, 429, 503, 507]);
+
+const FAILOVER_MESSAGE_RE =
+  /\b(?:disk full|no space left|could not extend|insufficient storage|storage (?:quota|limit)|size limit|project size|data transfer quota|compute time quota|quota exceeded|limit exceeded|limit reached|read-only|read only transaction|endpoint is (?:disabled|suspended)|project is suspended|cannot execute .+ in a read-only|out of space|exceeded the .+ quota|too many connections)\b/i;
+
+const clients: Record<DbTarget, NeonClient | null> = { primary: null, alt: null };
+const clientUrls: Record<DbTarget, string | null> = { primary: null, alt: null };
+const schemaReady: Record<DbTarget, Promise<void> | null> = { primary: null, alt: null };
+
+let failoverUntil = 0;
+let failoverReason: string | null = null;
+let lastSizeCheckAt = 0;
+let lastPrimarySizeMb: number | null = null;
+
+function getPrimaryUrl(): string {
+  return (process.env.DATABASE_URL || process.env.POSTGRES_URL || "").trim();
 }
 
-/** Jalankan query dengan placeholder $1, $2, ... */
+function getAltUrl(): string {
+  const alt = (process.env.ALT_DATABASE_URL || process.env.ALT_POSTGRES_URL || process.env.DATABASE_URL_ALT || "").trim();
+  const primary = getPrimaryUrl();
+  if (!alt || alt === primary) return "";
+  return alt;
+}
+
+export function hasAltDatabase(): boolean {
+  return Boolean(getAltUrl());
+}
+
+function isForceAlt(): boolean {
+  const flag = (process.env.DB_FORCE_ALT || "").trim().toLowerCase();
+  return flag === "1" || flag === "true" || flag === "yes";
+}
+
+function getFallbackThresholdMb(): number | null {
+  const raw = (process.env.DB_FALLBACK_THRESHOLD_MB || "").trim();
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function getClientFor(target: DbTarget): NeonClient {
+  const url = target === "alt" ? getAltUrl() : getPrimaryUrl();
+  if (!url) {
+    throw new Error(
+      target === "alt"
+        ? "ALT_DATABASE_URL belum diatur di environment variables."
+        : "DATABASE_URL belum diatur di environment variables.",
+    );
+  }
+  if (clients[target] && clientUrls[target] === url) return clients[target]!;
+  clients[target] = neon(url);
+  clientUrls[target] = url;
+  schemaReady[target] = null;
+  return clients[target]!;
+}
+
+function extractErrorMessages(error: unknown): string {
+  const parts: string[] = [];
+  let cur: any = error;
+  for (let depth = 0; depth < 4 && cur; depth += 1) {
+    if (typeof cur === "string") parts.push(cur);
+    else if (typeof cur?.message === "string") parts.push(cur.message);
+    if (typeof cur?.detail === "string") parts.push(cur.detail);
+    cur = cur?.cause ?? cur?.sourceError;
+  }
+  return parts.join(" | ");
+}
+
+function extractSqlState(error: unknown): string | null {
+  let cur: any = error;
+  for (let depth = 0; depth < 4 && cur; depth += 1) {
+    if (typeof cur?.code === "string" && /^[0-9A-Z]{5}$/.test(cur.code)) return cur.code;
+    cur = cur?.cause ?? cur?.sourceError;
+  }
+  return null;
+}
+
+function extractHttpStatus(error: unknown): number | null {
+  let cur: any = error;
+  for (let depth = 0; depth < 4 && cur; depth += 1) {
+    const status = Number(cur?.status ?? cur?.statusCode);
+    if (Number.isInteger(status) && status >= 100 && status <= 599) return status;
+    cur = cur?.cause ?? cur?.sourceError;
+  }
+  return null;
+}
+
+/** Deteksi apakah error berasal dari kuota/storage penuh, mode read-only, atau database utama tidak dapat dipakai. */
+export function isDbCapacityOrFailoverError(error: unknown): boolean {
+  const sqlState = extractSqlState(error);
+  if (sqlState) {
+    // Error logika aplikasi (constraint, tipe data, sintaks) bukan alasan failover.
+    if (sqlState.startsWith("22") || sqlState.startsWith("23") || sqlState.startsWith("42")) {
+      return false;
+    }
+    if (FAILOVER_SQLSTATES.has(sqlState)) return true;
+  }
+  const status = extractHttpStatus(error);
+  if (status !== null && FAILOVER_HTTP_STATUSES.has(status)) return true;
+  const msg = extractErrorMessages(error);
+  return FAILOVER_MESSAGE_RE.test(msg);
+}
+
+function activateFailover(reason: string) {
+  const wasActive = Date.now() < failoverUntil;
+  failoverUntil = Date.now() + FAILOVER_COOLDOWN_MS;
+  failoverReason = reason.slice(0, 240);
+  if (!wasActive) {
+    console.warn("[db] Database utama penuh/terbatas; beralih otomatis ke ALT_DATABASE_URL:", failoverReason);
+  }
+}
+
+function resolveInitialTarget(): DbTarget {
+  const hasPrimary = Boolean(getPrimaryUrl());
+  const hasAlt = hasAltDatabase();
+  if (!hasPrimary && hasAlt) {
+    failoverReason = "DATABASE_URL kosong, menggunakan ALT_DATABASE_URL.";
+    return "alt";
+  }
+  if (hasAlt && isForceAlt()) {
+    failoverReason = "DB_FORCE_ALT aktif.";
+    return "alt";
+  }
+  if (hasAlt && Date.now() < failoverUntil) {
+    return "alt";
+  }
+  return "primary";
+}
+
+async function checkPrimaryThresholdIfConfigured(): Promise<boolean> {
+  const threshold = getFallbackThresholdMb();
+  if (threshold === null || !hasAltDatabase()) return false;
+  if (Date.now() - lastSizeCheckAt < SIZE_CHECK_INTERVAL_MS) {
+    return lastPrimarySizeMb !== null && lastPrimarySizeMb >= threshold;
+  }
+  lastSizeCheckAt = Date.now();
+  try {
+    const rows = (await getClientFor("primary").query(
+      "SELECT pg_database_size(current_database())::bigint AS bytes",
+      [],
+    )) as unknown as Row[];
+    const bytes = Number(rows[0]?.bytes ?? 0);
+    if (Number.isFinite(bytes) && bytes > 0) {
+      lastPrimarySizeMb = Math.round((bytes / (1024 * 1024)) * 10) / 10;
+      if (lastPrimarySizeMb >= threshold) {
+        activateFailover(`Ukuran DB utama ${lastPrimarySizeMb} MB >= batas ${threshold} MB.`);
+        return true;
+      }
+    }
+  } catch (error) {
+    if (isDbCapacityOrFailoverError(error)) {
+      activateFailover(extractErrorMessages(error) || "Primary DB quota/storage check failed.");
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Jalankan query dengan placeholder $1, $2, ... dan fallback otomatis ke ALT_DATABASE_URL jika DB utama penuh. */
 export async function q<T = Row>(text: string, params: unknown[] = []): Promise<T[]> {
-  await ensureSchema();
-  return (await getClient().query(text, params)) as unknown as T[];
+  let target = resolveInitialTarget();
+
+  if (target === "primary" && (await checkPrimaryThresholdIfConfigured())) {
+    target = "alt";
+  }
+
+  try {
+    await ensureSchemaFor(target);
+    return (await getClientFor(target).query(text, params)) as unknown as T[];
+  } catch (error) {
+    if (target === "primary" && hasAltDatabase() && isDbCapacityOrFailoverError(error)) {
+      activateFailover(extractErrorMessages(error) || "Primary database quota/storage penuh.");
+      await ensureSchemaFor("alt");
+      return (await getClientFor("alt").query(text, params)) as unknown as T[];
+    }
+    throw error;
+  }
+}
+
+export async function getDbHealth() {
+  const fallbackConfigured = hasAltDatabase();
+  let ok = false;
+  let sizeMb: number | null = null;
+  let active: DbTarget = resolveInitialTarget();
+  let errorMessage: string | null = null;
+
+  try {
+    const rows = await q<{ bytes: string | number }>("SELECT pg_database_size(current_database())::bigint AS bytes");
+    ok = true;
+    active = resolveInitialTarget();
+    const bytes = Number(rows[0]?.bytes ?? 0);
+    if (Number.isFinite(bytes) && bytes > 0) {
+      sizeMb = Math.round((bytes / (1024 * 1024)) * 10) / 10;
+      if (active === "primary") lastPrimarySizeMb = sizeMb;
+    }
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : "Database error";
+  }
+
+  return {
+    ok,
+    active,
+    fallbackConfigured,
+    fallbackActive: active === "alt",
+    fallbackReason: active === "alt" ? failoverReason : null,
+    sizeMb,
+    ...(errorMessage ? { error: errorMessage } : {}),
+  };
 }
 
 const SCHEMA = [
@@ -338,10 +553,10 @@ async function migrate(c: ReturnType<typeof neon>) {
   );
 }
 
-export function ensureSchema(): Promise<void> {
-  if (!ready) {
-    ready = (async () => {
-      const c = getClient();
+function ensureSchemaFor(target: DbTarget): Promise<void> {
+  if (!schemaReady[target]) {
+    schemaReady[target] = (async () => {
+      const c = getClientFor(target);
       // Jalur cepat (hampir selalu): cukup 1 query untuk memastikan skema sudah terbaru.
       if (await schemaIsCurrent(c)) return;
       // Pada database baru, beberapa request pertama bisa menjalankan migrasi bersamaan dan
@@ -354,15 +569,33 @@ export function ensureSchema(): Promise<void> {
           return;
         } catch (error) {
           lastError = error;
+          // Bila DB utama penuh/kena kuota saat migrasi, langsung hentikan retry agar segera failover ke ALT_DATABASE_URL.
+          if (target === "primary" && hasAltDatabase() && isDbCapacityOrFailoverError(error)) {
+            throw error;
+          }
           await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
           if (await schemaIsCurrent(c)) return;
         }
       }
       throw lastError;
     })().catch((error) => {
-      ready = null;
+      schemaReady[target] = null;
       throw error;
     });
   }
-  return ready;
+  return schemaReady[target]!;
+}
+
+export async function ensureSchema(): Promise<void> {
+  const target = resolveInitialTarget();
+  try {
+    await ensureSchemaFor(target);
+  } catch (error) {
+    if (target === "primary" && hasAltDatabase() && isDbCapacityOrFailoverError(error)) {
+      activateFailover(extractErrorMessages(error) || "Primary database quota/storage penuh saat migrasi.");
+      await ensureSchemaFor("alt");
+      return;
+    }
+    throw error;
+  }
 }

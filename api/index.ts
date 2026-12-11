@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, randomBytes } from "node:crypto";
-import { q } from "./_lib/db.js";
+import { getDbHealth, q } from "./_lib/db.js";
 import { HttpError, getIp, getOrigin, json, maskIp, parseCookies, safeEqual, safeNext, serializeCookie } from "./_lib/http.js";
 import {
   SESSION_COOKIE,
@@ -442,14 +442,21 @@ async function route(ctx: Ctx) {
   }
 
   if (a === "health" && method === "GET") {
-    let dbOk = false;
-    try {
-      await q("SELECT 1");
-      dbOk = true;
-    } catch (error) {
-      console.error("Health check DB error:", error);
+    const db = await getDbHealth();
+    if (!db.ok && db.error) {
+      console.error("Health check DB error:", db.error);
     }
-    return json(res, dbOk ? 200 : 503, { ok: dbOk, db: { ok: dbOk } });
+    return json(res, db.ok ? 200 : 503, {
+      ok: db.ok,
+      db: {
+        ok: db.ok,
+        active: db.active,
+        fallbackConfigured: db.fallbackConfigured,
+        fallbackActive: db.fallbackActive,
+        fallbackReason: db.fallbackReason,
+        sizeMb: db.sizeMb,
+      },
+    });
   }
 
   if (a === "me" && method === "GET") {
