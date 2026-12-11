@@ -432,6 +432,7 @@ export default function ExamPreview({ id }: { id: string }) {
           <Intro
             exam={publicExam}
             defaultName={studentName}
+            skipRealNameCheck
             onStart={async (name) => {
               startSimulation(name);
             }}

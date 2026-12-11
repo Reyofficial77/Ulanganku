@@ -7,9 +7,14 @@ import { Modal } from "../components/ui";
 import { api, ApiError, type Answers, type AnswerValue, type PublicExam as PublicExamData, type PublicQuestion, type PublicSubmission } from "../lib/api";
 import { getFormatLabel, hasJavanesePrompt, isPublicQuestionAnswered } from "../lib/questions";
 import { formatBanDuration, formatClock } from "../lib/format";
-import { useTitle } from "../lib/hooks";
+import { notifyResultsSync, useTitle } from "../lib/hooks";
 import { computeBrandText, resolveTheme, usePreferences } from "../lib/preferences";
-import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
+import {
+  getUnrecognizedNameWarning,
+  hasRecognizedIndonesianName,
+  stripUnsafeNameChars,
+  validateStudentName,
+} from "../lib/student-name";
 
 const JavaneseKeyboard = lazy(() => import("../components/JavaneseKeyboard"));
 const WrongQuestionsReview = lazy(() => import("../components/WrongQuestionsReview"));
@@ -185,6 +190,7 @@ export default function PublicExam({ slug }: { slug: string }) {
                 `/public/${encodeURIComponent(slug)}/start`,
                 { body: { name } },
               );
+              notifyResultsSync({ slug });
               applyStart(started);
             }}
           />
@@ -232,6 +238,7 @@ export default function PublicExam({ slug }: { slug: string }) {
                 `/public/${encodeURIComponent(slug)}/start`,
                 { body: { retake: true } },
               );
+              notifyResultsSync({ slug });
               applyStart(started);
               window.scrollTo(0, 0);
             }}
@@ -242,17 +249,42 @@ export default function PublicExam({ slug }: { slug: string }) {
   );
 }
 
-export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamData; onStart: (name: string) => Promise<void>; defaultName?: string }) {
+export function Intro({
+  exam,
+  onStart,
+  defaultName = "",
+  skipRealNameCheck = false,
+}: {
+  exam: PublicExamData;
+  onStart: (name: string) => Promise<void>;
+  defaultName?: string;
+  skipRealNameCheck?: boolean;
+}) {
   const { t } = usePreferences();
   const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nameWarning, setNameWarning] = useState<string | null>(null);
+  const [warnedName, setWarnedName] = useState<string | null>(null);
 
   async function submit() {
     const checked = validateStudentName(name);
     if (!checked.ok) {
       setError(checked.error);
+      setNameWarning(null);
+      setWarnedName(null);
       return;
+    }
+    if (!skipRealNameCheck && !hasRecognizedIndonesianName(checked.value)) {
+      setError(null);
+      if (warnedName !== checked.value) {
+        setNameWarning(getUnrecognizedNameWarning());
+        setWarnedName(checked.value);
+        return;
+      }
+    } else {
+      setNameWarning(null);
+      setWarnedName(null);
     }
     setBusy(true);
     setError(null);
@@ -289,6 +321,17 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
           onChange={(event) => {
             setName(stripUnsafeNameChars(event.target.value));
             if (error) setError(null);
+            if (nameWarning) setNameWarning(null);
+            if (warnedName) setWarnedName(null);
+          }}
+          onBlur={() => {
+            if (skipRealNameCheck || name.trim().length < 2) return;
+            const checked = validateStudentName(name);
+            if (checked.ok && !hasRecognizedIndonesianName(checked.value)) {
+              setNameWarning(getUnrecognizedNameWarning());
+            } else {
+              setNameWarning(null);
+            }
           }}
           onKeyDown={(event) => event.key === "Enter" && name.trim().length >= 2 && !busy && submit()}
         />
@@ -314,9 +357,19 @@ export function Intro({ exam, onStart, defaultName = "" }: { exam: PublicExamDat
       </ul>
 
       {error && <div className="notice notice-danger" role="alert"><Icon name="alert" size={16} /><span>{error}</span></div>}
+      {nameWarning && !error && (
+        <div className="notice notice-warn" role="status">
+          <Icon name="alert" size={16} />
+          <span>{nameWarning}</span>
+        </div>
+      )}
 
       <button type="button" className="btn btn-primary btn-lg btn-block" disabled={busy || name.trim().length < 2} onClick={submit}>
-        {busy ? t("Memulai...", "Starting...") : t("Mulai mengerjakan", "Start exam")}
+        {busy
+          ? t("Memulai...", "Starting...")
+          : warnedName
+            ? t("Tetap mulai dengan nama ini", "Start anyway with this name")
+            : t("Mulai mengerjakan", "Start exam")}
       </button>
     </div>
   );
@@ -373,6 +426,7 @@ function Runner({
     dirty.current = false;
     try {
       await api(`/public/${encodeURIComponent(slug)}/save`, { body: { answers: answersRef.current } });
+      notifyResultsSync({ slug });
       setSaveState(dirty.current ? "saving" : "saved");
     } catch (err) {
       if (err instanceof ApiError && err.data?.code === "SESSION_TERMINATED" && err.data?.submission) {
@@ -419,6 +473,7 @@ function Runner({
       const result = await api<{ submission: PublicSubmission }>(`/public/${encodeURIComponent(slug)}/submit`, {
         body: { answers: answersRef.current },
       });
+      notifyResultsSync({ slug });
       finished.current = true;
       if (window.history.state?.ulangankuExamGuard === submission.id) {
         window.history.replaceState(null, "", window.location.pathname + window.location.search + window.location.hash);

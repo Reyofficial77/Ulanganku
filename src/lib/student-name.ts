@@ -1,6 +1,7 @@
 import { Badwords } from "indonesian-badwords";
 import { boundedEvasion, latinLookalikes } from "indonesian-badwords/evasion";
 import { describePreset } from "indonesian-badwords/presets";
+import { containsIndonesianName } from "../data/indonesian-names";
 import { tr } from "./preferences";
 
 export const STUDENT_NAME_MIN = 2;
@@ -107,4 +108,17 @@ export function validateStudentName(raw: string): StudentNameResult {
   }
 
   return { ok: true, value: name };
+}
+
+/** Periksa apakah nama peserta mengandung minimal satu nama asli Indonesia yang terdaftar secara internal. */
+export function hasRecognizedIndonesianName(name: string): boolean {
+  return containsIndonesianName(name);
+}
+
+/** Pesan peringatan (bukan error) ketika input belum dikenali sebagai nama asli. */
+export function getUnrecognizedNameWarning(): string {
+  return tr(
+    "Nama yang kamu ketik belum dikenali sebagai nama asli. Harap gunakan nama lengkap aslimu sesuai daftar hadir (bukan nama samaran atau asal-asalan).",
+    "The name you entered was not recognized as a real name. Please use your real full name as listed in attendance (not a nickname or random text).",
+  );
 }
