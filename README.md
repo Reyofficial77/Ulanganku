@@ -1,4 +1,8 @@
-# Ulanganku
+<h1 align="center">Ulanganku</h1>
+
+
+https://github.com/user-attachments/assets/dd4e811d-0a24-4752-a415-0de03c655c77
+
 
 Platform ulangan online untuk guru dan sekolah: guru login dengan Google, menyusun atau membuat soal (termasuk dengan bantuan AI & MCP), menerbitkan tautan `https://domain-kamu/{namaUlangan}`, lalu murid langsung mengerjakan tanpa perlu akun atau login.
 
