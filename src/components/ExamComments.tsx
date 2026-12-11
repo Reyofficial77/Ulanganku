@@ -7,12 +7,22 @@ import { Icon } from "./Icon";
 type SortMode = "newest" | "popular";
 
 const AVATAR_TONES = [
-  { bg: "#e3f0fd", fg: "#135591", darkBg: "rgba(59, 130, 246, 0.22)", darkFg: "#93c5fd" },
-  { bg: "#e4f5ec", fg: "#17673c", darkBg: "rgba(34, 197, 94, 0.20)", darkFg: "#86efac" },
-  { bg: "#fef1dc", fg: "#8f5300", darkBg: "rgba(245, 158, 11, 0.22)", darkFg: "#fcd34d" },
-  { bg: "#f4e9fd", fg: "#6b21a8", darkBg: "rgba(168, 85, 247, 0.22)", darkFg: "#d8b4fe" },
-  { bg: "#fde8ec", fg: "#9f1239", darkBg: "rgba(244, 63, 94, 0.22)", darkFg: "#fda4af" },
-  { bg: "#e2f5f5", fg: "#115e59", darkBg: "rgba(20, 184, 166, 0.22)", darkFg: "#5eead4" },
+  { bg: "#dbeafe", fg: "#1e40af", darkBg: "rgba(59, 130, 246, 0.24)", darkFg: "#93c5fd" },
+  { bg: "#dcfce7", fg: "#166534", darkBg: "rgba(34, 197, 94, 0.22)", darkFg: "#86efac" },
+  { bg: "#fef3c7", fg: "#92400e", darkBg: "rgba(245, 158, 11, 0.24)", darkFg: "#fcd34d" },
+  { bg: "#f3e8ff", fg: "#6b21a8", darkBg: "rgba(168, 85, 247, 0.24)", darkFg: "#d8b4fe" },
+  { bg: "#ffe4e6", fg: "#9f1239", darkBg: "rgba(244, 63, 94, 0.24)", darkFg: "#fda4af" },
+  { bg: "#ccfbf1", fg: "#115e59", darkBg: "rgba(20, 184, 166, 0.24)", darkFg: "#5eead4" },
+  { bg: "#ffedd5", fg: "#9a3412", darkBg: "rgba(249, 115, 22, 0.24)", darkFg: "#fdba74" },
+  { bg: "#e0e7ff", fg: "#3730a3", darkBg: "rgba(99, 102, 241, 0.24)", darkFg: "#a5b4fc" },
+  { bg: "#fae8ff", fg: "#86198f", darkBg: "rgba(217, 70, 239, 0.24)", darkFg: "#f0abfc" },
+  { bg: "#ecfccb", fg: "#3f6212", darkBg: "rgba(132, 204, 22, 0.22)", darkFg: "#bef264" },
+  { bg: "#cffafe", fg: "#155e75", darkBg: "rgba(6, 182, 212, 0.24)", darkFg: "#67e8f9" },
+  { bg: "#fce7f3", fg: "#9d174d", darkBg: "rgba(236, 72, 153, 0.24)", darkFg: "#f9a8d4" },
+  { bg: "#fee2e2", fg: "#991b1b", darkBg: "rgba(239, 68, 68, 0.24)", darkFg: "#fca5a5" },
+  { bg: "#e0f2fe", fg: "#075985", darkBg: "rgba(14, 165, 233, 0.24)", darkFg: "#7dd3fc" },
+  { bg: "#ede9fe", fg: "#5b21b6", darkBg: "rgba(139, 92, 246, 0.24)", darkFg: "#c4b5fd" },
+  { bg: "#d1fae5", fg: "#065f46", darkBg: "rgba(16, 185, 129, 0.24)", darkFg: "#6ee7b7" },
 ];
 
 function getInitials(name: string): string {
@@ -23,18 +33,20 @@ function getInitials(name: string): string {
 }
 
 function getAvatarToneIndex(name: string): number {
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  const key = name.trim().toLowerCase();
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
-  return Math.abs(hash) % AVATAR_TONES.length;
+  return (h >>> 0) % AVATAR_TONES.length;
 }
 
 function formatRelativeTime(iso: string, lang: string): string {
   const ms = Date.now() - new Date(iso).getTime();
   if (!Number.isFinite(ms)) return "";
   const sec = Math.max(0, Math.floor(ms / 1000));
-  if (sec < 45) return lang === "en" ? "Just now" : "Baru saja";
+  if (sec < 60) return lang === "en" ? "Just now" : "Baru saja";
   const min = Math.floor(sec / 60);
   if (min < 60) return lang === "en" ? `${min}m ago` : `${min} mnt lalu`;
   const hr = Math.floor(min / 60);
@@ -124,10 +136,12 @@ export default function ExamComments({
   endpointBase,
   profileName,
   mode = "student",
+  onCountChange,
 }: {
   endpointBase: string;
   profileName: string;
   mode?: "student" | "teacher";
+  onCountChange?: (total: number) => void;
 }) {
   const { prefs, t } = usePreferences();
   const [comments, setComments] = useState<ExamComment[]>([]);
@@ -137,6 +151,7 @@ export default function ExamComments({
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sort, setSort] = useState<SortMode>("newest");
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   // Komentar baru (tingkat atas).
   const [draft, setDraft] = useState("");
@@ -159,6 +174,10 @@ export default function ExamComments({
   useEffect(() => {
     if (profileName) setResolvedName(profileName);
   }, [profileName]);
+
+  useEffect(() => {
+    onCountChange?.(total);
+  }, [total, onCountChange]);
 
   const fetchComments = useCallback(
     async (silent = false) => {
@@ -209,6 +228,9 @@ export default function ExamComments({
       setComments((prev) => [res.comment, ...prev]);
       setTotal((n) => n + 1);
       setDraft("");
+      window.requestAnimationFrame(() => {
+        listRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      });
     } catch (err) {
       setPostError((err as Error).message);
     } finally {
@@ -366,59 +388,6 @@ export default function ExamComments({
         </div>
       </div>
 
-      {/* Composer utama */}
-      <div className="comment-composer">
-        <Avatar name={displayName} isTeacher={mode === "teacher"} />
-        <div className="comment-composer-body">
-          <div className="comment-composer-profile">
-            <strong>{displayName}</strong>
-            {mode === "teacher" && <span className="comment-badge comment-badge-teacher">{t("Guru", "Teacher")}</span>}
-          </div>
-          <textarea
-            className="plain-input comment-textarea"
-            rows={2}
-            maxLength={COMMENT_MAX}
-            placeholder={
-              mode === "teacher"
-                ? t("Tulis komentar atau pengumuman untuk murid...", "Write a comment or announcement for students...")
-                : t("Tulis komentarmu tentang ulangan ini...", "Write a comment about this exam...")
-            }
-            value={draft}
-            disabled={posting}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              if (postError) setPostError(null);
-            }}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && draft.trim() && !posting) {
-                event.preventDefault();
-                void submitTopComment();
-              }
-            }}
-          />
-          {postError && (
-            <div className="comment-inline-error" role="alert">
-              <Icon name="alert" size={14} />
-              <span>{postError}</span>
-            </div>
-          )}
-          <div className="comment-composer-foot">
-            <span className="comment-char-hint">
-              {draft.length} / {COMMENT_MAX} · {t("Komentar difilter otomatis", "Comments are automatically filtered")}
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={posting || draft.trim().length === 0}
-              onClick={() => void submitTopComment()}
-            >
-              <Icon name="send" size={14} />
-              {posting ? t("Mengirim...", "Posting...") : t("Kirim", "Post")}
-            </button>
-          </div>
-        </div>
-      </div>
-
       {loadError && (
         <div className="notice notice-danger" role="alert">
           <Icon name="alert" size={16} />
@@ -426,7 +395,7 @@ export default function ExamComments({
         </div>
       )}
 
-      {/* Daftar komentar */}
+      {/* Daftar komentar (dibatasi tinggi ~10 baris, selebihnya bisa di-scroll) */}
       {loading ? (
         <div className="comments-loading">
           <p className="muted">{t("Memuat komentar...", "Loading comments...")}</p>
@@ -437,7 +406,7 @@ export default function ExamComments({
           <p>{t("Belum ada komentar. Jadilah yang pertama berkomentar!", "No comments yet. Be the first to comment!")}</p>
         </div>
       ) : (
-        <div className="comments-list">
+        <div className="comments-list" ref={listRef}>
           {sortedComments.map((comment) => {
             const hasReplies = comment.replies.length > 0;
             const isExpanded = Boolean(expandedThreads[comment.id]) || comment.replies.length <= 2;
@@ -679,6 +648,59 @@ export default function ExamComments({
           })}
         </div>
       )}
+
+      {/* Composer di bawah seperti kolom komentar media sosial */}
+      <div className="comment-composer comment-composer-bottom">
+        <Avatar name={displayName} isTeacher={mode === "teacher"} />
+        <div className="comment-composer-body">
+          <div className="comment-composer-profile">
+            <strong>{displayName}</strong>
+            {mode === "teacher" && <span className="comment-badge comment-badge-teacher">{t("Guru", "Teacher")}</span>}
+          </div>
+          <textarea
+            className="plain-input comment-textarea"
+            rows={2}
+            maxLength={COMMENT_MAX}
+            placeholder={
+              mode === "teacher"
+                ? t("Tulis komentar atau pengumuman untuk murid...", "Write a comment or announcement for students...")
+                : t("Tulis komentarmu tentang ulangan ini...", "Write a comment about this exam...")
+            }
+            value={draft}
+            disabled={posting}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (postError) setPostError(null);
+            }}
+            onKeyDown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && draft.trim() && !posting) {
+                event.preventDefault();
+                void submitTopComment();
+              }
+            }}
+          />
+          {postError && (
+            <div className="comment-inline-error" role="alert">
+              <Icon name="alert" size={14} />
+              <span>{postError}</span>
+            </div>
+          )}
+          <div className="comment-composer-foot">
+            <span className="comment-char-hint">
+              {draft.length} / {COMMENT_MAX} · {t("Komentar difilter otomatis", "Comments are automatically filtered")}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={posting || draft.trim().length === 0}
+              onClick={() => void submitTopComment()}
+            >
+              <Icon name="send" size={14} />
+              {posting ? t("Mengirim...", "Posting...") : t("Kirim", "Post")}
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

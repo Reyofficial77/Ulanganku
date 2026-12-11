@@ -48,6 +48,8 @@ export default function Results({ id }: { id: string }) {
   const { data, error, loading, reload } = useApi<ResultsData>(`/exams/${id}/results`, 5000);
   const { notify } = useShell();
   const [query, setQuery] = useState("");
+  const [activeTab, setActiveTab] = useState<"results" | "comments">("results");
+  const [liveCommentCount, setLiveCommentCount] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<ParticipantFilter>("all");
   const [page, setPage] = useState(1);
   const [viewId, setViewId] = useState<string | null>(null);
@@ -244,6 +246,43 @@ export default function Results({ id }: { id: string }) {
           </button>
         </section>
 
+        <div className="results-section-tabs" role="tablist" aria-label={t("Bagian hasil ulangan", "Exam results sections")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "results"}
+            className={`results-section-tab ${activeTab === "results" ? "results-section-tab-on" : ""}`}
+            onClick={() => setActiveTab("results")}
+          >
+            <Icon name="chart" size={15} />
+            <span>{t("Hasil & Nilai", "Results & Scores")}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "comments"}
+            className={`results-section-tab ${activeTab === "comments" ? "results-section-tab-on" : ""}`}
+            onClick={() => setActiveTab("comments")}
+          >
+            <Icon name="message" size={15} />
+            <span>{t("Komentar", "Comments")}</span>
+            <span className="results-tab-badge">{liveCommentCount ?? summary.commentCount ?? 0}</span>
+          </button>
+        </div>
+
+        {activeTab === "comments" ? (
+          <div className="results-comments-wrap">
+            <Suspense fallback={<div className="panel"><p className="muted">{t("Memuat komentar...", "Loading comments...")}</p></div>}>
+              <ExamComments
+                endpointBase={`/exams/${encodeURIComponent(exam.id)}/comments`}
+                profileName={t("Guru", "Teacher")}
+                mode="teacher"
+                onCountChange={setLiveCommentCount}
+              />
+            </Suspense>
+          </div>
+        ) : (
+        <>
         {summary.pendingReview > 0 && (
           <div className="notice notice-warn" role="status">
             <Icon name={aiGrading ? "sparkle" : "edit"} size={16} />
@@ -507,14 +546,8 @@ export default function Results({ id }: { id: string }) {
             )}
           </aside>
         </div>
-
-        <Suspense fallback={null}>
-          <ExamComments
-            endpointBase={`/exams/${encodeURIComponent(exam.id)}/comments`}
-            profileName={t("Guru", "Teacher")}
-            mode="teacher"
-          />
-        </Suspense>
+        </>
+        )}
       </div>
 
       {viewId && (

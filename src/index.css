@@ -1695,6 +1695,10 @@ select.select {
 .comment-composer, .comment-reply-composer {
   display: flex; align-items: flex-start; gap: 12px;
 }
+.comment-composer-bottom {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
 .comment-composer-body {
   flex: 1; min-width: 0;
   display: flex; flex-direction: column; gap: 8px;
@@ -1704,10 +1708,11 @@ select.select {
   font-size: 13.5px; color: var(--ink);
 }
 .comment-textarea {
-  width: 100%; resize: vertical; min-height: 64px;
+  width: 100%; resize: vertical; min-height: 68px;
+  margin-top: 4px;
   line-height: 1.5; font-size: 14px;
 }
-.comment-textarea-sm { min-height: 54px; font-size: 13.5px; }
+.comment-textarea-sm { min-height: 54px; margin-top: 2px; font-size: 13.5px; }
 .comment-composer-foot, .comment-reply-foot {
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px; flex-wrap: wrap;
@@ -1728,7 +1733,43 @@ select.select {
   color: var(--muted); font-size: 13.5px;
 }
 
-.comments-list { display: flex; flex-direction: column; }
+.comments-list {
+  display: flex; flex-direction: column;
+  max-height: 560px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+}
+.results-section-tabs {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin-bottom: 18px; padding: 4px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface);
+}
+.results-section-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--muted);
+  font-size: 13.5px; font-weight: 700;
+  transition: background-color .12s, color .12s;
+}
+.results-section-tab:hover { color: var(--ink); background: var(--bg); }
+.results-section-tab-on {
+  background: var(--brand-soft); color: var(--brand-text);
+}
+.results-tab-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; padding: 0 6px;
+  border-radius: 99px; background: var(--bg); border: 1px solid var(--line);
+  font-size: 11.5px; font-weight: 700; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.results-section-tab-on .results-tab-badge {
+  background: var(--surface); border-color: color-mix(in srgb, var(--brand) 30%, transparent);
+  color: var(--brand-text);
+}
+.results-comments-wrap .exam-comments-card { margin-top: 0; }
 .comment-thread {
   padding: 14px 0;
   border-top: 1px solid var(--line);

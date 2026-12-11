@@ -1273,6 +1273,9 @@ async function results(ctx: Ctx, id: string, userId: string) {
     .filter((item) => item.correctRate !== null)
     .sort((x, y) => (x.correctRate as number) - (y.correctRate as number))[0] ?? null;
 
+  const commentCountRows = await q("SELECT COUNT(*)::int AS count FROM exam_comments WHERE exam_id = $1", [exam.id]);
+  const commentCount = Number(commentCountRows[0]?.count ?? 0);
+
   return json(ctx.res, 200, {
     exam: {
       id: exam.id,
@@ -1295,6 +1298,7 @@ async function results(ctx: Ctx, id: string, userId: string) {
       avgScore: avg,
       topScore: top ? (derivedById.get(top.id as string)?.score ?? Number(top.score)) : null,
       topStudent: top ? (top.student_name as string) : null,
+      commentCount,
     },
     distribution: buckets,
     hardest,

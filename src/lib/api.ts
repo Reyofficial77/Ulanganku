@@ -115,6 +115,7 @@ export type ResultsData = {
     avgScore: number | null;
     topScore: number | null;
     topStudent: string | null;
+    commentCount?: number;
   };
   distribution: { label: string; count: number }[];
   hardest: { number: number; text: string; correctRate: number | null } | null;

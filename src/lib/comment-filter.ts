@@ -14,6 +14,20 @@ const URL_SPAM_RE =
   /(?:https?:\/\/|www\.|\bt\.me\/|\bwa\.me\/|\bbit\.ly\/|\btinyurl\.com\/|(?:^|\s)[a-z0-9-]+\.(?:com|net|org|co\.id|my\.id|web\.id|ac\.id|sch\.id|xyz|io|gg|ly|tk|site|online|link|click|app|dev)(?:\/|\b))/i;
 const EXCESSIVE_REPEAT_RE = /(.)\1{9,}/u;
 
+const EXTRA_BADWORDS = [
+  // Umpatan & bahasa kasar Jawa / daerah / gaul yang sering lolos kamus standar
+  "cocot", "nyocot", "cocote", "cocotmu", "bacot", "bacod", "mbacot", "bacotan",
+  "cangkem", "cangkeme", "cangkemu", "ndasmu", "matamu", "dengkulmu", "picek",
+  "gathel", "gathul", "jancok", "jancuk", "dancok", "dancuk", "diancok", "diancuk",
+  "tempek", "turuk", "taek", "taik", "modar", "mampus", "pekok", "gemblung",
+  "anjir", "anjg", "ajg", "njir", "njing", "bgst", "bgsd", "kntl", "mmk", "ppk",
+  "ngntd", "ngentod", "ngtd", "tlol", "begok", "goblog", "geblek", "bloon",
+  "colmek", "coli", "sange", "sangek", "bokep", "lonte", "jablay", "pelacur",
+  "kampret", "keparat", "brengsek", "bangke", "bajingan", "bangsat", "biadab", "bedebah",
+  // Inggris umum
+  "fuck", "fck", "fuk", "shit", "bitch", "asshole", "bastard", "dick", "pussy", "stfu", "wtf", "kys",
+];
+
 const preset = describePreset("child-safe");
 const badwordsChecker = new Badwords({
   ...preset.options,
@@ -24,6 +38,7 @@ const badwordsChecker = new Badwords({
     leetspeak: { maxTotal: 4 },
   }),
 });
+badwordsChecker.addWords(EXTRA_BADWORDS);
 
 export type CommentValidationResult = { ok: true; value: string } | { ok: false; error: string };
 
