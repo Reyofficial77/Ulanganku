@@ -38,6 +38,7 @@ function toPublicExam(exam: Exam, branding: { active: boolean; branding: ProBran
     durationMin: exam.durationMin,
     instructions: exam.instructions,
     teacherNote: exam.teacherNote,
+    allowComments: exam.allowComments,
     shuffle: exam.shuffle,
     shuffleAnswers: exam.shuffleAnswers,
     requiredMode: exam.requiredMode,

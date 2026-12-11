@@ -524,6 +524,7 @@ export function toExam(row: Record<string, any>) {
     durationMin: Number(row.duration_min),
     instructions: String(row.instructions ?? ""),
     teacherNote: String(row.teacher_note ?? ""),
+    allowComments: row.allow_comments !== false,
     shuffle: Boolean(row.shuffle),
     shuffleAnswers: Boolean(row.shuffle_answers),
     requiredMode: row.required_mode === "custom" ? ("custom" as const) : ("all" as const),

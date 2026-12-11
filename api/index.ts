@@ -27,6 +27,7 @@ import { assertOwnImageUrl, chooseMethod, claimTrial, createOrder, startExamGene
 import type { SessionUser } from "./_lib/session.js";
 import { createTemplate, deleteTemplate, duplicateTemplate, getTemplateBySlug, listTemplates, updateTemplate, useTemplate } from "./_lib/templates.js";
 import { sanitizeStoredStudentName, validateStudentName } from "./_lib/student-name.js";
+import { createExamComment, deleteExamComment, listExamComments, toggleCommentLike } from "./_lib/comments.js";
 import {
   SUMMARY_SQL,
   buildWrongQuestionsReview,
@@ -529,6 +530,37 @@ async function route(ctx: Ctx) {
       }
       if (c === "results" && method === "GET") return results(ctx, b, user.id);
       if (c === "grade-ai" && method === "POST") return gradeExamAi(ctx, b, user.id);
+      if (c === "comments") {
+        await loadExam(b, user.id);
+        const teacherActorId = `teacher:${user.id}`;
+        if (method === "GET") {
+          const data = await listExamComments(b, teacherActorId, true);
+          return json(res, 200, { ...data, currentUser: { name: user.name?.trim() || "Guru" } });
+        }
+        if (method === "POST") {
+          await assertDistributedRateLimit(ctx.res, "teacher-comment-post", user.id, 30);
+          const comment = await createExamComment({
+            examId: b,
+            actorId: teacherActorId,
+            authorName: user.name?.trim() || "Guru",
+            isTeacher: true,
+            rawContent: ctx.body.content,
+            parentId: ctx.body.parentId,
+          });
+          return json(res, 201, { comment });
+        }
+      }
+    } else if (c === "comments" && d) {
+      await loadExam(b, user.id);
+      const teacherActorId = `teacher:${user.id}`;
+      if (segs[4] === "like" && method === "POST") {
+        await assertDistributedRateLimit(ctx.res, "teacher-comment-like", user.id, 60);
+        return json(res, 200, await toggleCommentLike(b, d, teacherActorId));
+      }
+      if (!segs[4] && method === "DELETE") {
+        await deleteExamComment(b, d, teacherActorId, true);
+        return json(res, 200, { ok: true });
+      }
     } else if (c === "submissions" && d) {
       if (segs[4] === "grade" && method === "PUT") return gradeEssays(ctx, b, d, user.id);
       if (segs[4] === "grade-ai" && method === "POST") return gradeSubmissionAi(ctx, b, d, user.id);
@@ -989,6 +1021,7 @@ async function createExam(ctx: Ctx, userId: string) {
   const shuffleAnswers = typeof body.shuffleAnswers === "boolean" ? body.shuffleAnswers : false;
   const requiredMode = body.requiredMode === "custom" ? "custom" : "all";
   const teacherNote = String(body.teacherNote ?? "").trim().slice(0, 2000);
+  const allowComments = typeof body.allowComments === "boolean" ? body.allowComments : true;
   const showScore = typeof body.showScore === "boolean" ? body.showScore : true;
   const showWrongQuestions = typeof body.showWrongQuestions === "boolean" ? body.showWrongQuestions : false;
   const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : false;
@@ -1030,9 +1063,9 @@ async function createExam(ctx: Ctx, userId: string) {
   }
 
   const rows = await q(
-    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, teacher_note, shuffle, shuffle_answers, required_mode, show_score, show_wrong_questions, allow_retake, max_attempts, banner_url, questions)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING *`,
-    [userId, title, className, durationMin, instructions, teacherNote, shuffle, shuffleAnswers, requiredMode, showScore, showWrongQuestions, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
+    `INSERT INTO exams (owner_id, title, class_name, duration_min, instructions, teacher_note, allow_comments, shuffle, shuffle_answers, required_mode, show_score, show_wrong_questions, allow_retake, max_attempts, banner_url, questions)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb) RETURNING *`,
+    [userId, title, className, durationMin, instructions, teacherNote, allowComments, shuffle, shuffleAnswers, requiredMode, showScore, showWrongQuestions, allowRetake, maxAttempts, bannerUrl, JSON.stringify(questions)],
   );
   return json(ctx.res, 201, { exam: { ...toExam(rows[0]), participants: 0 } });
 }
@@ -1067,6 +1100,7 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
   const shuffleAnswers = typeof body.shuffleAnswers === "boolean" ? body.shuffleAnswers : current.shuffleAnswers;
   const requiredMode = body.requiredMode === "custom" ? "custom" : body.requiredMode === "all" ? "all" : current.requiredMode;
   const teacherNote = String(body.teacherNote ?? current.teacherNote ?? "").trim().slice(0, 2000);
+  const allowComments = typeof body.allowComments === "boolean" ? body.allowComments : current.allowComments;
   const showScore = typeof body.showScore === "boolean" ? body.showScore : current.showScore;
   const showWrongQuestions = typeof body.showWrongQuestions === "boolean" ? body.showWrongQuestions : current.showWrongQuestions;
   const allowRetake = typeof body.allowRetake === "boolean" ? body.allowRetake : current.allowRetake;
@@ -1100,8 +1134,8 @@ async function updateExam(ctx: Ctx, id: string, userId: string) {
 
   await q(
     `UPDATE exams SET title = $1, class_name = $2, duration_min = $3, shuffle = $4, show_score = $5,
-       allow_retake = $6, max_attempts = $7, questions = $8::jsonb, banner_url = $11, instructions = $12, show_wrong_questions = $13, teacher_note = $14, shuffle_answers = $15, required_mode = $16, updated_at = now() WHERE id = $9 AND owner_id = $10`,
-    [title, className, durationMin, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions), id, userId, bannerUrl, instructions, showWrongQuestions, teacherNote, shuffleAnswers, requiredMode],
+       allow_retake = $6, max_attempts = $7, questions = $8::jsonb, banner_url = $11, instructions = $12, show_wrong_questions = $13, teacher_note = $14, shuffle_answers = $15, required_mode = $16, allow_comments = $17, updated_at = now() WHERE id = $9 AND owner_id = $10`,
+    [title, className, durationMin, shuffle, showScore, allowRetake, maxAttempts, JSON.stringify(questions), id, userId, bannerUrl, instructions, showWrongQuestions, teacherNote, shuffleAnswers, requiredMode, allowComments],
   );
   return json(ctx.res, 200, { exam: await loadExam(id, userId) });
 }
@@ -1471,6 +1505,7 @@ function publicExam(row: Record<string, any>) {
     durationMin: exam.durationMin,
     instructions: exam.instructions,
     teacherNote: exam.teacherNote,
+    allowComments: exam.allowComments,
     shuffle: exam.shuffle,
     shuffleAnswers: exam.shuffleAnswers,
     requiredMode: exam.requiredMode,
@@ -1552,6 +1587,7 @@ function submissionPayload(row: Record<string, any>, exam: Record<string, any>) 
       : null;
   return {
     id: row.id as string,
+    studentName: sanitizeStoredStudentName(row.student_name),
     status: row.status as "working" | "done" | "terminated",
     attempt: Number(row.attempt),
     startedAt: row.started_at,
@@ -1710,6 +1746,53 @@ async function publicRoutes(ctx: Ctx) {
   }
 
   if (action === "grade-ai" && method === "POST") return gradeAiSubmission(ctx, slug);
+
+  if (action === "comments") {
+    const row = await loadPublic(slug);
+    if (row.allow_comments === false) {
+      throw new HttpError(403, "Kolom komentar dinonaktifkan oleh guru untuk ulangan ini.");
+    }
+    const participantId = await requireParticipantId(req);
+    const doneRows = await q(
+      "SELECT id, student_name FROM submissions WHERE exam_id = $1 AND device_id = $2 AND status = 'done' ORDER BY attempt DESC, submitted_at DESC LIMIT 1",
+      [row.id, participantId],
+    );
+    const doneSub = doneRows[0];
+    if (!doneSub) {
+      throw new HttpError(403, "Komentar hanya tersedia setelah kamu menyelesaikan ulangan.");
+    }
+    const commentId = segs[3];
+    const subAction = segs[4];
+    const studentName = sanitizeStoredStudentName(doneSub.student_name);
+
+    if (!commentId && method === "GET") {
+      await assertDistributedRateLimit(ctx.res, "public-comments-list", participantId, 60);
+      const data = await listExamComments(row.id, participantId, false);
+      return json(res, 200, { ...data, currentUser: { name: studentName } });
+    }
+    if (!commentId && method === "POST") {
+      await assertDistributedRateLimit(ctx.res, "public-comments-post", participantId, 15);
+      const comment = await createExamComment({
+        examId: row.id,
+        actorId: participantId,
+        authorName: studentName,
+        isTeacher: false,
+        rawContent: body.content,
+        parentId: body.parentId,
+      });
+      return json(res, 201, { comment });
+    }
+    if (commentId && subAction === "like" && method === "POST") {
+      await assertDistributedRateLimit(ctx.res, "public-comments-like", participantId, 60);
+      return json(res, 200, await toggleCommentLike(row.id, commentId, participantId));
+    }
+    if (commentId && !subAction && method === "DELETE") {
+      await assertDistributedRateLimit(ctx.res, "public-comments-delete", participantId, 30);
+      await deleteExamComment(row.id, commentId, participantId, false);
+      return json(res, 200, { ok: true });
+    }
+    throw new HttpError(404, "Endpoint komentar tidak ditemukan.");
+  }
 
   if ((action === "save" || action === "submit") && method === "POST") {
     const row = await loadPublic(slug);

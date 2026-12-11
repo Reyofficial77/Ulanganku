@@ -96,6 +96,7 @@ export default function Editor({ id }: { id: string }) {
         className: current.className,
         instructions: current.instructions,
         teacherNote: current.teacherNote,
+        allowComments: current.allowComments,
         durationMin: current.durationMin,
         shuffle: current.shuffle,
         shuffleAnswers: current.shuffleAnswers,
@@ -467,11 +468,6 @@ export default function Editor({ id }: { id: string }) {
               <span>{t("Petunjuk untuk murid", "Instructions for students")}</span>
               <textarea className="plain-input exam-instructions-input" rows={3} maxLength={2000} placeholder={t("Contoh: Kerjakan secara mandiri dan baca setiap soal dengan teliti.", "Example: Work independently and read each question carefully.")} value={exam.instructions ?? ""} onChange={(event) => patch({ instructions: event.target.value })} />
             </label>
-            <label className="field">
-              <span>{t("Komentar untuk murid", "Note for students")}</span>
-              <textarea className="plain-input exam-instructions-input" rows={3} maxLength={2000} placeholder={t("Contoh: Fokus pada bab 3. Soal uraian dinilai setelah ulangan selesai.", "Example: Focus on chapter 3. Essay questions are graded after the exam ends.")} value={exam.teacherNote ?? ""} onChange={(event) => patch({ teacherNote: event.target.value })} />
-              <small>{t("Ditampilkan ke murid di awal ulangan, di bawah petunjuk pengerjaan.", "Shown to students at the start of the exam, below the instructions.")}</small>
-            </label>
             <div className="settings-subhead">{t("Pengaturan lanjutan", "Advanced settings")}</div>
             <div className="toggle-row">
               <div>
@@ -518,6 +514,15 @@ export default function Editor({ id }: { id: string }) {
                 <span>{t("Murid melihat soal yang salah, jawabannya, jawaban benar, dan penjelasan setelah selesai", "Students see wrong questions, their answers, correct answers, and explanations after finishing")}</span>
               </div>
               <button type="button" className={`toggle ${exam.showWrongQuestions ? "toggle-on" : ""}`} role="switch" aria-checked={exam.showWrongQuestions} aria-label={t("Murid dapat melihat soal yang salah saat sudah selesai", "Students can view wrong questions after finishing")} onClick={() => patch({ showWrongQuestions: !exam.showWrongQuestions })}>
+                <span />
+              </button>
+            </div>
+            <div className="toggle-row">
+              <div>
+                <strong>{t("Kolom komentar murid", "Student comments")}</strong>
+                <span>{t("Murid yang selesai ulangan dapat menulis, menyukai, dan membalas komentar", "Students who finish the exam can post, like, and reply to comments")}</span>
+              </div>
+              <button type="button" className={`toggle ${exam.allowComments !== false ? "toggle-on" : ""}`} role="switch" aria-checked={exam.allowComments !== false} aria-label={t("Izinkan kolom komentar murid setelah ulangan", "Allow student comments after exam")} onClick={() => patch({ allowComments: exam.allowComments === false })}>
                 <span />
               </button>
             </div>

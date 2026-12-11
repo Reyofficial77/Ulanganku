@@ -150,6 +150,7 @@ const SCHEMA = [
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS instructions TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS show_wrong_questions BOOLEAN NOT NULL DEFAULT false`,
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS teacher_note TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE exams ADD COLUMN IF NOT EXISTS allow_comments BOOLEAN NOT NULL DEFAULT true`,
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS shuffle_answers BOOLEAN NOT NULL DEFAULT false`,
   `ALTER TABLE exams ADD COLUMN IF NOT EXISTS required_mode TEXT NOT NULL DEFAULT 'all'`,
   `CREATE TABLE IF NOT EXISTS templates (
@@ -250,10 +251,29 @@ const SCHEMA = [
     reset_at TIMESTAMPTZ NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS rate_limits_reset_idx ON rate_limits (reset_at)`,
+  `CREATE TABLE IF NOT EXISTS exam_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    exam_id UUID NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+    parent_id UUID REFERENCES exam_comments(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    is_teacher BOOLEAN NOT NULL DEFAULT false,
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS exam_comments_exam_idx ON exam_comments (exam_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS exam_comments_parent_idx ON exam_comments (parent_id, created_at ASC)`,
+  `CREATE TABLE IF NOT EXISTS exam_comment_likes (
+    comment_id UUID NOT NULL REFERENCES exam_comments(id) ON DELETE CASCADE,
+    liker_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (comment_id, liker_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS exam_comment_likes_comment_idx ON exam_comment_likes (comment_id)`,
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {

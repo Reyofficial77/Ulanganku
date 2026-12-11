@@ -11,6 +11,7 @@ import { Topbar, useShell } from "./shell";
 
 const SubmissionModal = lazy(() => import("./SubmissionModal"));
 const TerminateSessionModal = lazy(() => import("./TerminateSessionModal"));
+const ExamComments = lazy(() => import("../../components/ExamComments"));
 
 type ParticipantFilter = "all" | "done" | "working" | "disconnected";
 const PARTICIPANTS_PER_PAGE = 10;
@@ -506,6 +507,14 @@ export default function Results({ id }: { id: string }) {
             )}
           </aside>
         </div>
+
+        <Suspense fallback={null}>
+          <ExamComments
+            endpointBase={`/exams/${encodeURIComponent(exam.id)}/comments`}
+            profileName={t("Guru", "Teacher")}
+            mode="teacher"
+          />
+        </Suspense>
       </div>
 
       {viewId && (

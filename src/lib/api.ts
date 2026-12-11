@@ -51,6 +51,7 @@ export type Exam = {
   durationMin: number;
   instructions: string;
   teacherNote: string;
+  allowComments: boolean;
   shuffle: boolean;
   shuffleAnswers: boolean;
   requiredMode: "all" | "custom";
@@ -165,6 +166,7 @@ export type PublicExam = {
   durationMin: number;
   instructions: string;
   teacherNote: string;
+  allowComments: boolean;
   shuffle: boolean;
   shuffleAnswers: boolean;
   requiredMode: "all" | "custom";
@@ -200,6 +202,7 @@ export type WrongQuestionReview = {
 
 export type PublicSubmission = {
   id: string;
+  studentName?: string;
   status: "working" | "done" | "terminated";
   attempt: number;
   startedAt: string;
@@ -315,3 +318,17 @@ export type ProOrder = {
 
 export type ProBranding = { accent: string | null; schoolName: string; logoUrl: string | null };
 export type ProAiConfig = { active: boolean; config: { enabled: boolean; customPrompt: string } };
+
+export type ExamComment = {
+  id: string;
+  parentId: string | null;
+  authorName: string;
+  isTeacher: boolean;
+  content: string;
+  createdAt: string;
+  likesCount: number;
+  likedByMe: boolean;
+  isOwn: boolean;
+  canDelete: boolean;
+  replies: ExamComment[];
+};

@@ -13,6 +13,7 @@ import { stripUnsafeNameChars, validateStudentName } from "../lib/student-name";
 
 const JavaneseKeyboard = lazy(() => import("../components/JavaneseKeyboard"));
 const WrongQuestionsReview = lazy(() => import("../components/WrongQuestionsReview"));
+const ExamComments = lazy(() => import("../components/ExamComments"));
 const NotFound = lazy(() => import("./NotFound"));
 
 type Phase = "loading" | "notfound" | "closed" | "intro" | "exam" | "terminated" | "result" | "error";
@@ -973,6 +974,15 @@ function Result({ slug, exam, submission, onSubmissionUpdate, onRetake }: {
       {result && result.pending === 0 && result.showWrongQuestions && result.wrongQuestions !== null && (
         <Suspense fallback={<FormPanelSkeleton rows={3} />}>
           <WrongQuestionsReview items={result.wrongQuestions} questionOrder={questionOrder} />
+        </Suspense>
+      )}
+      {exam.allowComments !== false && (
+        <Suspense fallback={<FormPanelSkeleton rows={2} />}>
+          <ExamComments
+            endpointBase={`/public/${encodeURIComponent(slug)}/comments`}
+            profileName={submission.studentName ?? ""}
+            mode="student"
+          />
         </Suspense>
       )}
     </>
