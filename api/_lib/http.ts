@@ -20,7 +20,8 @@ export function safeEqual(a: string, b: string): boolean {
 export function json(res: VercelResponse, status: number, data: unknown) {
   res.status(status);
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.send(JSON.stringify(data));
 }

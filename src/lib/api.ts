@@ -303,14 +303,38 @@ export type ProStatus = {
   active: boolean;
   expiresOn: string | null;
   daysLeft: number | null;
+  isLifetime?: boolean;
   trialAvailable: boolean;
   trialDays: number;
+};
+
+export type ProPlanCode = "1_month" | "3_months" | "lifetime";
+
+export type ProPlanOption = {
+  code: ProPlanCode;
+  label: string;
+  labelEn: string;
+  priceIdr: number;
+  durationDays: number | null;
+  isLifetime: boolean;
+};
+
+export type ProCheckoutInfo = {
+  plans: ProPlanOption[];
+  methods: { code: "dana" | "gopay"; label: string }[];
+  adminWhatsappReady: boolean;
+  proActive: boolean;
+  expiresOn: string | null;
+  isLifetime: boolean;
 };
 
 export type ProOrder = {
   id: string;
   status: "pending" | "waiting_payment" | "done" | "cancelled";
   paymentMethod: string | null;
+  planCode?: ProPlanCode | null;
+  planLabel?: string | null;
+  durationDays?: number | null;
   email: string;
   createdAt: string;
   priceIdr: number | null;

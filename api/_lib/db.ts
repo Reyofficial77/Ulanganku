@@ -345,9 +345,17 @@ const SCHEMA = [
     email TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     payment_method TEXT,
+    plan_code TEXT,
+    plan_label TEXT,
+    price_idr INT,
+    duration_days INT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_code TEXT`,
+  `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_label TEXT`,
+  `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS price_idr INT`,
+  `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS duration_days INT`,
   `CREATE INDEX IF NOT EXISTS pro_orders_user_idx ON pro_orders (user_id, status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS pro_trials (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -488,7 +496,7 @@ const SCHEMA = [
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {

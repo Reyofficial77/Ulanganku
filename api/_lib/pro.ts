@@ -16,6 +16,60 @@ const TODAY = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const METHODS: Record<string, string> = { dana: "DANA", gopay: "GoPay" };
 
+export type ProPlanCode = "1_month" | "3_months" | "lifetime";
+
+export type ProPlanDefinition = {
+  code: ProPlanCode;
+  label: string;
+  labelEn: string;
+  priceIdr: number;
+  durationDays: number | null;
+  isLifetime: boolean;
+};
+
+export const PRO_PLANS: Record<ProPlanCode, ProPlanDefinition> = {
+  "1_month": {
+    code: "1_month",
+    label: "Pro 1 Bulan",
+    labelEn: "Pro 1 Month",
+    priceIdr: 30_000,
+    durationDays: 30,
+    isLifetime: false,
+  },
+  "3_months": {
+    code: "3_months",
+    label: "Pro 3 Bulan",
+    labelEn: "Pro 3 Months",
+    priceIdr: 50_000,
+    durationDays: 90,
+    isLifetime: false,
+  },
+  lifetime: {
+    code: "lifetime",
+    label: "Pro Selamanya",
+    labelEn: "Pro Lifetime",
+    priceIdr: 100_000,
+    durationDays: null,
+    isLifetime: true,
+  },
+};
+
+export const PRO_PLAN_LIST: ProPlanDefinition[] = [
+  PRO_PLANS["1_month"],
+  PRO_PLANS["3_months"],
+  PRO_PLANS.lifetime,
+];
+
+function resolvePlan(value: unknown): ProPlanDefinition | null {
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase() as ProPlanCode;
+  return PRO_PLANS[key] ?? null;
+}
+
+function isLifetimeExpiry(expiresOn: string | null): boolean {
+  return Boolean(expiresOn && expiresOn >= "2099-01-01");
+}
+
 /** Sidik jari perangkat dari IP, disalt dengan SESSION_SECRET. IP mentah tidak disimpan. */
 function deviceHash(req: VercelRequest): string {
   const ip = getIp(req) || "unknown";
@@ -33,6 +87,31 @@ function adminNumber(): string {
   return (process.env.ADMIN_WHATSAPP ?? "").replace(/\D/g, "");
 }
 
+function buildWhatsappUrl(
+  number: string,
+  user: SessionUser,
+  orderId: string,
+  methodLabel: string,
+  plan: ProPlanDefinition | null,
+  fallbackPrice: number | null,
+): string {
+  const shortCode = orderId.slice(0, 8).toUpperCase();
+  const price = plan ? plan.priceIdr : fallbackPrice;
+  const text = [
+    "Halo Admin Ulanganku, saya ingin upgrade ke PRO.",
+    "",
+    `Kode pesanan: ${shortCode} (${orderId})`,
+    `Nama: ${user.name || "-"}`,
+    `Email: ${user.email}`,
+    ...(plan ? [`Paket: ${plan.label}`] : []),
+    ...(price ? [`Total: Rp ${price.toLocaleString("id-ID")}`] : []),
+    `Metode pembayaran: ${methodLabel}`,
+    "",
+    "Saya akan segera melakukan pembayaran. Mohon konfirmasi setelah pembayaran diterima. Terima kasih.",
+  ].join("\n");
+  return `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
+}
+
 function assertOrderId(id: string) {
   if (!UUID_RE.test(id)) throw new HttpError(404, "Pesanan tidak ditemukan.");
 }
@@ -45,6 +124,7 @@ export async function proStatus(user: SessionUser, req: VercelRequest) {
     [email],
   );
   const active = Boolean(access) && Number(access.days_left) >= 0;
+  const expiresOn = access ? (access.expires_on as string) : null;
 
   // Promo hanya ditawarkan ke akun yang sedang login, dan hanya sekali per akun dan per perangkat.
   let trialAvailable = false;
@@ -59,8 +139,9 @@ export async function proStatus(user: SessionUser, req: VercelRequest) {
 
   return {
     active,
-    expiresOn: access ? (access.expires_on as string) : null,
+    expiresOn,
     daysLeft: access ? Number(access.days_left) : null,
+    isLifetime: active && isLifetimeExpiry(expiresOn),
     trialAvailable,
     trialDays: TRIAL_DAYS,
   };
@@ -74,10 +155,24 @@ export async function getProSummary(user: SessionUser) {
     [email],
   );
   const active = Boolean(access) && Number(access.days_left) >= 0;
+  const expiresOn = access ? (access.expires_on as string) : null;
   return {
     active,
-    expiresOn: access ? (access.expires_on as string) : null,
+    expiresOn,
     daysLeft: access ? Number(access.days_left) : null,
+    isLifetime: active && isLifetimeExpiry(expiresOn),
+  };
+}
+
+export async function getCheckoutInfo(user: SessionUser) {
+  const summary = await getProSummary(user);
+  return {
+    plans: PRO_PLAN_LIST,
+    methods: Object.entries(METHODS).map(([code, label]) => ({ code, label })),
+    adminWhatsappReady: adminNumber().length > 0,
+    proActive: summary.active,
+    expiresOn: summary.expiresOn,
+    isLifetime: summary.isLifetime,
   };
 }
 
@@ -114,54 +209,113 @@ export async function createOrder(user: SessionUser) {
   return { id: row.id as string };
 }
 
+export async function checkoutOrder(user: SessionUser, planInput: unknown, methodInput: unknown) {
+  const plan = resolvePlan(planInput);
+  if (!plan) throw new HttpError(400, "Pilih paket PRO yang tersedia terlebih dahulu.");
+  const methodKey = typeof methodInput === "string" ? methodInput.trim().toLowerCase() : "";
+  const methodLabel = METHODS[methodKey];
+  if (!methodLabel) throw new HttpError(400, "Metode pembayaran hanya DANA atau GoPay.");
+  const number = adminNumber();
+  if (!number) throw new HttpError(503, "Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.");
+
+  const [row] = await q(
+    `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days)
+     VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7)
+     RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at`,
+    [
+      user.id,
+      user.email.toLowerCase(),
+      methodLabel,
+      plan.code,
+      plan.label,
+      plan.priceIdr,
+      plan.durationDays,
+    ],
+  );
+
+  const id = row.id as string;
+  const waUrl = buildWhatsappUrl(number, user, id, methodLabel, plan, plan.priceIdr);
+  return {
+    id,
+    orderCode: id.slice(0, 8).toUpperCase(),
+    waUrl,
+    order: {
+      id,
+      status: row.status as string,
+      paymentMethod: (row.payment_method as string | null) ?? null,
+      planCode: (row.plan_code as ProPlanCode | null) ?? null,
+      planLabel: (row.plan_label as string | null) ?? null,
+      priceIdr: row.price_idr !== null && row.price_idr !== undefined ? Number(row.price_idr) : null,
+      durationDays: row.duration_days !== null && row.duration_days !== undefined ? Number(row.duration_days) : null,
+      email: user.email,
+      createdAt: row.created_at as string,
+      adminWhatsappReady: true,
+    },
+  };
+}
+
 export async function getOrder(user: SessionUser, id: string) {
   assertOrderId(id);
   const [row] = await q(
-    "SELECT id, status, payment_method, created_at FROM pro_orders WHERE id = $1 AND user_id = $2",
+    "SELECT id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at FROM pro_orders WHERE id = $1 AND user_id = $2",
     [id, user.id],
   );
   if (!row) throw new HttpError(404, "Pesanan tidak ditemukan.");
+  const savedPrice = row.price_idr !== null && row.price_idr !== undefined ? Number(row.price_idr) : null;
   return {
     order: {
       id: row.id as string,
       status: row.status as string,
       paymentMethod: (row.payment_method as string | null) ?? null,
+      planCode: (row.plan_code as ProPlanCode | null) ?? null,
+      planLabel: (row.plan_label as string | null) ?? null,
+      durationDays: row.duration_days !== null && row.duration_days !== undefined ? Number(row.duration_days) : null,
       email: user.email,
       createdAt: row.created_at as string,
-      priceIdr: readPrice(),
+      priceIdr: savedPrice ?? readPrice(),
       adminWhatsappReady: adminNumber().length > 0,
     },
   };
 }
 
-export async function chooseMethod(user: SessionUser, id: string, method: unknown) {
+export async function chooseMethod(user: SessionUser, id: string, method: unknown, planInput?: unknown) {
   assertOrderId(id);
-  const label = typeof method === "string" ? METHODS[method] : undefined;
+  const methodKey = typeof method === "string" ? method.trim().toLowerCase() : "";
+  const label = METHODS[methodKey];
   if (!label) throw new HttpError(400, "Metode pembayaran hanya DANA atau GoPay.");
   const number = adminNumber();
   if (!number) throw new HttpError(503, "Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.");
 
-  const [row] = await q(
-    `UPDATE pro_orders SET payment_method = $3, status = 'waiting_payment', updated_at = now()
-      WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
-      RETURNING id`,
-    [id, user.id, label],
-  );
+  const plan = planInput !== undefined && planInput !== null && planInput !== "" ? resolvePlan(planInput) : null;
+  if (planInput !== undefined && planInput !== null && planInput !== "" && !plan) {
+    throw new HttpError(400, "Paket PRO tidak valid.");
+  }
+
+  const [row] = plan
+    ? await q(
+        `UPDATE pro_orders
+            SET payment_method = $3,
+                plan_code = $4,
+                plan_label = $5,
+                price_idr = $6,
+                duration_days = $7,
+                status = 'waiting_payment',
+                updated_at = now()
+          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
+          RETURNING id, plan_code, price_idr`,
+        [id, user.id, label, plan.code, plan.label, plan.priceIdr, plan.durationDays],
+      )
+    : await q(
+        `UPDATE pro_orders SET payment_method = $3, status = 'waiting_payment', updated_at = now()
+          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
+          RETURNING id, plan_code, price_idr`,
+        [id, user.id, label],
+      );
   if (!row) throw new HttpError(409, "Pesanan ini sudah tidak aktif. Buat pesanan baru dari dashboard.");
 
-  const price = readPrice();
-  const text = [
-    "Halo Admin Ulanganku, saya ingin upgrade ke PRO.",
-    "",
-    `Kode pesanan: ${id}`,
-    `Nama: ${user.name || "-"}`,
-    `Email: ${user.email}`,
-    `Metode pembayaran: ${label}`,
-    ...(price ? [`Total: Rp ${price.toLocaleString("id-ID")}`] : []),
-    "",
-    "Saya akan segera melakukan pembayaran. Mohon konfirmasi setelah pembayaran diterima. Terima kasih.",
-  ].join("\n");
-  return { waUrl: `https://wa.me/${number}?text=${encodeURIComponent(text)}` };
+  const activePlan = plan ?? resolvePlan(row.plan_code);
+  const fallbackPrice = row.price_idr !== null && row.price_idr !== undefined ? Number(row.price_idr) : readPrice();
+  return { waUrl: buildWhatsappUrl(number, user, id, label, activePlan, fallbackPrice) };
 }
 
 /* ------------------------- Akses & validasi PRO ------------------------- */

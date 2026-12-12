@@ -66,13 +66,8 @@ export default function ProSettings() {
     }
   }
 
-  async function upgrade() {
-    try {
-      const { id } = await api<{ id: string }>("/pro/orders", { method: "POST", body: {} });
-      navigate(`/unlockpro?=${id}`);
-    } catch (err) {
-      notify((err as Error).message);
-    }
+  function upgrade() {
+    navigate("/unlockpro");
   }
 
   const previewStyle = {

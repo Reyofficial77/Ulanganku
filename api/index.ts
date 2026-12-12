@@ -23,7 +23,7 @@ import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiK
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
 import { formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
 import { listUserImages, saveUploadedImage } from "./_lib/images.js";
-import { assertOwnImageUrl, chooseMethod, claimTrial, createOrder, startExamGeneration, generateExamBatch, getBranding, getOrder, getProAiConfig, isProUser, loadActiveProAiConfig, requirePro, proStatus, saveBranding, saveProAiConfig, suggestTitle } from "./_lib/pro.js";
+import { assertOwnImageUrl, checkoutOrder, chooseMethod, claimTrial, createOrder, startExamGeneration, generateExamBatch, getBranding, getCheckoutInfo, getOrder, getProAiConfig, isProUser, loadActiveProAiConfig, requirePro, proStatus, saveBranding, saveProAiConfig, suggestTitle } from "./_lib/pro.js";
 import type { SessionUser } from "./_lib/session.js";
 import { createTemplate, deleteTemplate, duplicateTemplate, getTemplateBySlug, listTemplates, updateTemplate, useTemplate } from "./_lib/templates.js";
 import { sanitizeStoredStudentName, validateStudentName } from "./_lib/student-name.js";
@@ -601,10 +601,14 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
   if (b === "ai" && c === "exam" && d === "batch" && method === "POST") return json(res, 200, await generateExamBatch(user, ctx.body.jobId, ctx.body.batchSize));
   if (b === "ai" && c === "exam" && !d && method === "POST") return json(res, 200, await startExamGeneration(user, ctx.body.prompt, ctx.body.model, ctx.body.files));
   if (b === "ai" && c === "title" && method === "POST") return json(res, 200, await suggestTitle(user, ctx.body.texts));
+  if (b === "checkout-info" && !c && method === "GET") return json(res, 200, await getCheckoutInfo(user));
+  if (b === "orders" && c === "checkout" && !d && method === "POST") {
+    return json(res, 200, await checkoutOrder(user, ctx.body.plan, ctx.body.method));
+  }
   if (b === "orders" && !c && method === "POST") return json(res, 200, await createOrder(user));
   if (b === "orders" && c && !d && method === "GET") return json(res, 200, await getOrder(user, c));
   if (b === "orders" && c && d === "method" && method === "POST") {
-    return json(res, 200, await chooseMethod(user, c, ctx.body.method));
+    return json(res, 200, await chooseMethod(user, c, ctx.body.method, ctx.body.plan));
   }
   throw new HttpError(404, "Endpoint tidak ditemukan.");
 }

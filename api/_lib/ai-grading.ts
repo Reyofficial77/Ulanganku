@@ -18,6 +18,7 @@ const FAST_STATIC_FALLBACKS = [
 ];
 
 function staticFallbackModels(): string[] {
+  if (!process.env.GEMINI_API_KEY?.trim()) return [];
   const remainingPro = PRO_GEMINI_MODELS.map((m) => m.id).filter((id) => !FAST_STATIC_FALLBACKS.includes(id));
   const ordered = [
     ...FAST_STATIC_FALLBACKS,

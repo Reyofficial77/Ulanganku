@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
 
 import siteConfiguration from './.figma/make/site.json'
+import { localApi } from './dev-api-plugin'
 
 
 // Vite config — https://vitejs.dev/config/
@@ -28,6 +29,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
 react(),
+      localApi(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
       figmaErrorOverlayReplay(),

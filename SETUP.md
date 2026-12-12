@@ -91,11 +91,13 @@ Atur variabel berikut di `.env` (lokal) dan di **Vercel → Project Settings →
    - `https://ulanganku.vercel.app`
    - `https://www.myulangan.my.id`
    - `http://localhost:3000` (untuk lokal)
+   - `http://localhost:8443` (untuk `vite`/`vite preview` lokal di repo ini)
 3. Daftarkan **Authorized redirect URIs**:
    - `https://ulanganku.vercel.app/api/auth/google/callback`
    - `https://www.myulangan.my.id/api/auth/google/callback`
    - *(Opsional, bila domain apex dipakai)* `https://myulangan.my.id/api/auth/google/callback`
    - `http://localhost:3000/api/auth/google/callback` (untuk `vercel dev` lokal)
+   - `http://localhost:8443/api/auth/google/callback` (untuk `vite`/`vite preview` lokal di repo ini; sesuaikan dengan port aktual bila berbeda)
 4. Catatan:
    - URL preview Vercel (`*-git-*.vercel.app`) harus didaftarkan satu per satu di Google Cloud Console jika ingin menguji login Google pada URL preview tersebut.
    - Proses logout memakai endpoint terpisah [api/auth/logout.ts](./api/auth/logout.ts) agar penghapusan cookie sesi tetap berhasil tanpa bergantung pada koneksi database atau validasi sesi.

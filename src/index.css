@@ -395,7 +395,7 @@ h1, h2, h3, p { margin: 0; }
   position: fixed; inset: 0 auto 0 0; z-index: 30; display: flex; flex-direction: column; gap: 4px;
   width: 248px; max-width: 85vw; padding: 24px 16px max(16px, env(safe-area-inset-bottom));
   border-right: 1px solid var(--line); background: var(--surface);
-  overflow-y: auto; overscroll-behavior: contain;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 .sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 22px; }
 .sidebar-brand { padding: 0 8px; }
@@ -989,6 +989,22 @@ select.select {
 .pro-method:hover:not(:disabled) { border-color: var(--brand); color: var(--brand-text); }
 .pro-method:disabled { opacity: .5; cursor: not-allowed; }
 .pro-method-on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-text); }
+.pro-checkout-card { width: min(540px, 100%); }
+.pro-checkout-section { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.pro-step-label { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 800; color: var(--ink); }
+.pro-step-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-text); font-size: 12px; font-weight: 800; }
+.pro-plans { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.pro-plan { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 14px 16px; border: 1.5px solid var(--control-border); border-radius: var(--radius); background: var(--surface); text-align: left; color: var(--ink); transition: border-color .15s ease, background-color .15s ease; }
+.pro-plan:hover:not(:disabled) { border-color: var(--brand); }
+.pro-plan:disabled { opacity: .55; cursor: not-allowed; }
+.pro-plan-on { border-color: var(--brand); background: var(--brand-soft); }
+.pro-plan-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.pro-plan-title { font-size: 15px; font-weight: 800; color: var(--ink); }
+.pro-plan-on .pro-plan-title { color: var(--brand-text); }
+.pro-plan-badge { padding: 2px 8px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .2px; }
+.pro-plan-price { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; color: var(--brand-text); }
+.pro-plan-meta { font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.pro-submit-btn { min-height: 46px; font-size: 15px; font-weight: 800; }
 
 /* ---------- Tampilan PRO ---------- */
 .brand-logo { display: block; flex: none; width: auto; object-fit: contain; background: transparent; }
@@ -1841,4 +1857,15 @@ select.select {
 @media (max-width: 600px) {
   .exam-comments-card { padding: 16px; }
   .comment-replies { margin-left: 10px; padding-left: 14px; }
+}
+
+/* Sidebar ringkas untuk layar pendek agar menu akun tidak terpotong */
+@media (min-width: 901px) and (max-height: 700px) {
+  .sidebar { padding-top: 14px; padding-bottom: 10px; gap: 2px; }
+  .sidebar-header { margin-bottom: 12px; }
+  .create-button { margin-bottom: 10px; }
+  .main-nav a, .sidebar-link { min-height: 36px; }
+  .sidebar .pro-card { padding: 10px 12px; margin-bottom: 6px; }
+  .sidebar .pro-card p { display: none; }
+  .sidebar .pro-card .pro-button { margin-top: 8px; }
 }

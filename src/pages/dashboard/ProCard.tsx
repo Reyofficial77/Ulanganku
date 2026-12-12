@@ -11,15 +11,8 @@ export default function ProCard({ notify }: { notify: (message: string) => void 
   const { data, error, reload } = useApi<ProStatus>("/pro/status");
   const [busy, setBusy] = useState(false);
 
-  async function startUpgrade() {
-    setBusy(true);
-    try {
-      const { id } = await api<{ id: string }>("/pro/orders", { method: "POST", body: {} });
-      navigate(`/unlockpro?=${id}`);
-    } catch (error) {
-      notify((error as Error).message);
-      setBusy(false);
-    }
+  function startUpgrade() {
+    navigate("/unlockpro");
   }
 
   async function claimTrial() {
@@ -38,10 +31,15 @@ export default function ProCard({ notify }: { notify: (message: string) => void 
   if (!data && !error) return null;
 
   if (data?.active && data.expiresOn) {
+    const isLifetime = Boolean(data.isLifetime || data.expiresOn >= "2099-01-01");
     return (
       <div className="pro-card pro-card-active">
         <strong><Icon name="shield" size={15} /> {t("PRO aktif", "PRO active")}</strong>
-        <p>{t("Berlaku sampai", "Valid until")} {formatDateShort(data.expiresOn)}</p>
+        <p>
+          {isLifetime
+            ? t("Aktif selamanya", "Active forever")
+            : `${t("Berlaku sampai", "Valid until")} ${formatDateShort(data.expiresOn)}`}
+        </p>
       </div>
     );
   }

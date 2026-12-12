@@ -2,8 +2,33 @@ import { HttpError } from "./http.js";
 
 /** Hosted Gemini API endpoint backed by Google AI Studio. */
 export const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
-export const GEMINI_MODEL = (process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen").replace(/^models\//, "");
-export const AI_GRADER_MODEL = (process.env.AI_GRADER_MODEL?.trim() || "gemini-3.5-flash-lite").replace(/^models\//, "");
+
+export function aiRouterBaseUrl(): string {
+  return (process.env.AI_ROUTER_BASE_URL?.trim() || "").replace(/\/+$/, "");
+}
+
+export function aiRouterApiKey(): string {
+  return process.env.AI_ROUTER_API_KEY?.trim() || "ollama";
+}
+
+export function aiRouterModel(): string {
+  return process.env.AI_ROUTER_MODEL?.trim() || "colab/gemma4:31b";
+}
+
+export function isAiRouterConfigured(): boolean {
+  return Boolean(aiRouterBaseUrl());
+}
+
+export function hasGeminiApiKey(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY?.trim());
+}
+
+const DEFAULT_GEMINI_MODEL = (process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen").replace(/^models\//, "");
+export const GEMINI_MODEL = isAiRouterConfigured() ? aiRouterModel() : DEFAULT_GEMINI_MODEL;
+export const AI_GRADER_MODEL = (
+  process.env.AI_GRADER_MODEL?.trim() ||
+  (isAiRouterConfigured() ? aiRouterModel() : "gemini-3.5-flash-lite")
+).replace(/^models\//, "");
 export const PRO_GEMINI_MODELS = [
   { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite", description: "Model ringan dan hemat kuota untuk tugas cepat" },
   { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", description: "Model cepat untuk percakapan dan penyusunan soal" },
@@ -12,7 +37,13 @@ export const PRO_GEMINI_MODELS = [
   { id: "gemini-4-argon", label: "Gemini 4 Argon", description: "Model Gemini 4 untuk penalaran dan pembuatan soal" },
   { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", description: "Model default untuk chat, penalaran, dan penilaian" },
 ];
-export const DOCUMENT_READER_MODELS = Array.from(new Set([GEMINI_MODEL, ...PRO_GEMINI_MODELS.map((model) => model.id)]));
+export const DOCUMENT_READER_MODELS = Array.from(
+  new Set([
+    ...(isAiRouterConfigured() ? [aiRouterModel()] : []),
+    GEMINI_MODEL,
+    ...PRO_GEMINI_MODELS.map((model) => model.id),
+  ]),
+);
 export const FALLBACK_GEMINI_MODELS = [
   "gemini-3.8-flash",
   "gemini-4-argon",
@@ -27,12 +58,12 @@ export type GeminiPart = { text?: string; inlineData?: { mimeType: string; data:
 export type GeminiContent = { role: "user" | "model"; parts: GeminiPart[] };
 
 export function geminiApiKey(): string {
-  return process.env.GEMINI_API_KEY?.trim() || "";
+  return process.env.GEMINI_API_KEY?.trim() || (isAiRouterConfigured() ? aiRouterApiKey() : "");
 }
 
 function requireApiKey(): string {
-  const key = geminiApiKey();
-  if (!key) throw new HttpError(503, "AI belum dikonfigurasi. Tambahkan GEMINI_API_KEY dari Google AI Studio ke Environment Variables Vercel.");
+  const key = process.env.GEMINI_API_KEY?.trim() || "";
+  if (!key) throw new HttpError(503, "AI belum dikonfigurasi. Tambahkan GEMINI_API_KEY atau AI_ROUTER_BASE_URL di Environment Variables.");
   return key;
 }
 
@@ -44,8 +75,8 @@ const NON_TEXT_MODEL_RE = /-(tts|image|audio|live)|embedding|aqa|robotics|comput
 /** Discover live generateContent-capable Gemini models for emergency fallback when configured models fail or 503. */
 export async function discoverGeminiModels(): Promise<string[]> {
   if (liveModelsCache && liveModelsCache.expiresAt > Date.now()) return liveModelsCache.models;
-  const apiKey = geminiApiKey();
-  if (!apiKey) return [];
+  if (!hasGeminiApiKey()) return [];
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4_000);
   try {
@@ -97,15 +128,36 @@ export async function availableGeminiModels(forceRefresh = false): Promise<{
 }
 
 function formatCatalog(catalog: NonNullable<typeof modelCatalogCache>) {
-  const defaultModel = catalog.models.some((model) => model.id === GEMINI_MODEL) ? GEMINI_MODEL : "gemini-4-hydrogen";
-  return {
-    models: catalog.models.map((model) => model.id),
-    groups: [{
+  const routerActive = isAiRouterConfigured();
+  const routerChoice: GeminiModelChoice = {
+    id: aiRouterModel(),
+    label: "Gemma 4 31B (9Router · Colab)",
+    description: "Model lokal multimodal melalui 9Router dan Google Colab",
+  };
+  const groups: GeminiModelGroup[] = [];
+  if (routerActive) {
+    groups.push({
+      id: "ai-router",
+      label: "Model Lokal · 9Router / Colab",
+      description: "Model Ollama Gemma 4 31B melalui 9Router dan Google Colab.",
+      models: [routerChoice],
+    });
+  }
+  if (hasGeminiApiKey() || !routerActive) {
+    groups.push({
       id: "gemini",
       label: "Model Gemini · PRO",
       description: "Daftar model Gemini yang tersedia khusus untuk pengguna PRO.",
       models: catalog.models.map((model) => ({ ...model })),
-    }],
+    });
+  }
+  const models = groups.flatMap((group) => group.models.map((model) => model.id));
+  const defaultModel = routerActive
+    ? aiRouterModel()
+    : (catalog.models.some((model) => model.id === GEMINI_MODEL) ? GEMINI_MODEL : "gemini-4-hydrogen");
+  return {
+    models,
+    groups,
     defaultModel,
     source: catalog.source,
   };
@@ -113,9 +165,13 @@ function formatCatalog(catalog: NonNullable<typeof modelCatalogCache>) {
 
 export async function validateGeminiModel(model: string): Promise<string> {
   const raw = model.trim().replace(/^models\//, "");
-  const allowed = new Set([GEMINI_MODEL, ...PRO_GEMINI_MODELS.map((item) => item.id)]);
+  const allowed = new Set<string>([
+    GEMINI_MODEL,
+    ...(isAiRouterConfigured() ? [aiRouterModel()] : []),
+    ...(hasGeminiApiKey() || !isAiRouterConfigured() ? PRO_GEMINI_MODELS.map((item) => item.id) : []),
+  ]);
   if (!allowed.has(raw)) {
-    throw new HttpError(400, "Model tidak valid. Pilih salah satu model Gemini PRO yang tersedia.");
+    throw new HttpError(400, "Model tidak valid. Pilih salah satu model AI yang tersedia.");
   }
   return raw;
 }
@@ -133,6 +189,128 @@ export function readGeminiError(result: any): string {
   return typeof message === "string" ? message.slice(0, 400) : "";
 }
 
+function readOpenAiRouterText(result: any): string {
+  const content = result?.choices?.[0]?.message?.content;
+  let text = "";
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
+    text = content
+      .map((part: any) => (typeof part?.text === "string" ? part.text : ""))
+      .join("");
+  }
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+
+function readOpenAiRouterError(result: any): string {
+  const err = result?.error;
+  const msg = typeof err === "string" ? err : typeof err?.message === "string" ? err.message : typeof result?.message === "string" ? result.message : "";
+  return msg.slice(0, 400);
+}
+
+type OpenAiRouterMessage = {
+  role: "system" | "user" | "assistant";
+  content: string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }>;
+};
+
+async function openAiRouterGenerateContent(
+  model: string,
+  contents: GeminiContent[],
+  system: string,
+  maxTokens: number,
+  opts: { timeoutMs?: number; json?: boolean; suppressFinalErrorLog?: boolean } = {},
+): Promise<string> {
+  const baseUrl = aiRouterBaseUrl();
+  if (!baseUrl) {
+    throw new HttpError(503, "AI Router belum dikonfigurasi. Tambahkan AI_ROUTER_BASE_URL di Environment Variables.");
+  }
+  const apiKey = aiRouterApiKey();
+  const safeTimeout = Number.isFinite(opts.timeoutMs) ? Math.min(27_000, Math.max(4_000, Number(opts.timeoutMs))) : 27_000;
+
+  const messages: OpenAiRouterMessage[] = [];
+  if (system.trim()) messages.push({ role: "system", content: system });
+  for (const item of contents) {
+    const role: "user" | "assistant" = item.role === "model" ? "assistant" : "user";
+    const hasImages = item.parts.some((part) => Boolean(part.inlineData?.data));
+    if (!hasImages) {
+      const joined = item.parts.map((part) => part.text ?? "").filter(Boolean).join("\n\n");
+      if (joined) messages.push({ role, content: joined });
+      continue;
+    }
+    const contentParts: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> = [];
+    for (const part of item.parts) {
+      if (part.text) contentParts.push({ type: "text", text: part.text });
+      if (part.inlineData?.data) {
+        contentParts.push({
+          type: "image_url",
+          image_url: { url: `data:${part.inlineData.mimeType || "image/jpeg"};base64,${part.inlineData.data}` },
+        });
+      }
+    }
+    if (contentParts.length) messages.push({ role, content: contentParts });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), safeTimeout);
+  try {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "1",
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: Math.max(64, Math.min(8192, Math.floor(maxTokens))),
+        stream: false,
+        ...(opts.json ? { response_format: { type: "json_object" } } : {}),
+      }),
+      signal: controller.signal,
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = readOpenAiRouterError(result);
+      if (opts.suppressFinalErrorLog) {
+        console.warn("AI Router error:", { status: response.status, model, message: detail });
+      } else {
+        console.error("AI Router error:", { status: response.status, model, message: detail });
+      }
+      const normalized = detail.toLowerCase();
+      if (response.status === 401 || response.status === 403) {
+        throw new HttpError(502, "API key AI Router tidak valid atau ditolak oleh 9Router/ngrok. Periksa AI_ROUTER_API_KEY dan host header ngrok.");
+      }
+      if (response.status === 404 || /model.*not found|does not exist/i.test(normalized)) {
+        throw new HttpError(502, `Model tidak ditemukan pada 9Router/Ollama: ${model}. Pastikan provider dan model sudah terdaftar di 9Router.`);
+      }
+      if (response.status === 429 || /rate.?limit|quota/i.test(normalized)) {
+        throw new HttpError(502, "Batas permintaan AI Router tercapai. Coba lagi sebentar.");
+      }
+      const suffix = detail ? ` (${detail})` : "";
+      throw new HttpError(
+        response.status === 503 ? 503 : 502,
+        `9Router / Ollama menolak permintaan [${model}] (HTTP ${response.status})${suffix}. Pastikan 9Router dan Colab ngrok aktif.`,
+      );
+    }
+    const answer = readOpenAiRouterText(result);
+    if (!answer) {
+      throw new HttpError(502, "9Router / Ollama tidak mengembalikan teks jawaban. Coba lagi.");
+    }
+    return answer;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    if (controller.signal.aborted) {
+      throw new HttpError(504, `AI [${model}] memerlukan waktu terlalu lama. Pastikan model sudah warm-up di Colab lalu coba lagi.`);
+    }
+    if (opts.suppressFinalErrorLog) console.warn("AI Router request failed (will fallback):", error);
+    else console.error("AI Router request failed:", error);
+    throw new HttpError(502, "Tidak dapat menghubungi 9Router / Ollama Colab. Pastikan 9Router dan tunnel ngrok aktif.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function geminiGenerateContent(
   model: string,
   contents: GeminiContent[],
@@ -141,7 +319,15 @@ export async function geminiGenerateContent(
   timeoutMs = 27_000,
   retryOn503 = true,
   suppressFinalErrorLog = false,
+  jsonMode = false,
 ): Promise<string> {
+  if (isAiRouterConfigured() && (model === aiRouterModel() || !hasGeminiApiKey())) {
+    return openAiRouterGenerateContent(model, contents, system, maxTokens, {
+      timeoutMs,
+      json: jsonMode,
+      suppressFinalErrorLog,
+    });
+  }
   const apiKey = requireApiKey();
   const safeTimeout = Number.isFinite(timeoutMs) ? Math.min(27_000, Math.max(4_000, Number(timeoutMs))) : 27_000;
   const maxAttempts = retryOn503 ? 2 : 1;
@@ -224,11 +410,18 @@ export async function geminiGenerateWithFallback(
   contents: GeminiContent[],
   system: string,
   maxTokens: number,
-  opts: { budgetMs?: number; candidates?: string[] } = {},
+  opts: { budgetMs?: number; candidates?: string[]; json?: boolean } = {},
 ): Promise<{ text: string; model: string }> {
-  const pool = opts.candidates?.length
+  const routerActive = isAiRouterConfigured();
+  const allowGeminiFallback = hasGeminiApiKey() && process.env.AI_ROUTER_FALLBACK_TO_GEMINI !== "false";
+  const rawPool = opts.candidates?.length
     ? opts.candidates
-    : [GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS];
+    : routerActive
+      ? [aiRouterModel(), ...(allowGeminiFallback ? [DEFAULT_GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS] : [])]
+      : [GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS];
+  const pool = routerActive && !allowGeminiFallback
+    ? rawPool.filter((id) => id === aiRouterModel() || id === model)
+    : rawPool;
   const ordered = Array.from(new Set([model, ...pool].filter(Boolean)));
   const deadline = Date.now() + (opts.budgetMs ?? 25_000);
   let lastError: unknown = null;
@@ -251,6 +444,7 @@ export async function geminiGenerateWithFallback(
         perCallTimeout,
         index === 0,
         hasMore,
+        Boolean(opts.json),
       );
       return { text, model: candidate };
     } catch (error) {
@@ -285,6 +479,7 @@ export async function geminiText(
     opts.timeoutMs,
     opts.retryOn503 ?? true,
     opts.suppressErrorLog ?? false,
+    Boolean(opts.json),
   );
 }
 
@@ -300,7 +495,7 @@ export async function geminiTextWithFallback(
     [{ role: "user", parts: [{ text: input }] }],
     instruction,
     maxTokens,
-    { budgetMs: opts.budgetMs, candidates: opts.candidates },
+    { budgetMs: opts.budgetMs, candidates: opts.candidates, json: opts.json },
   );
 }
 

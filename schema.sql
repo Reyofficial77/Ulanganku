@@ -80,9 +80,17 @@ CREATE TABLE IF NOT EXISTS pro_orders (
     email TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',   -- pending | waiting_payment | done | cancelled
     payment_method TEXT,                       -- DANA | GoPay
+    plan_code TEXT,                            -- 1_month | 3_months | lifetime
+    plan_label TEXT,                           -- Pro 1 Bulan | Pro 3 Bulan | Pro Selamanya
+    price_idr INT,                             -- 30000 | 50000 | 100000
+    duration_days INT,                         -- 30 | 90 | NULL (selamanya)
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_code TEXT;
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_label TEXT;
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS price_idr INT;
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS duration_days INT;
 CREATE INDEX IF NOT EXISTS pro_orders_user_idx ON pro_orders (user_id, status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS pro_trials (
