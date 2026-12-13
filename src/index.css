@@ -1861,7 +1861,7 @@ select.select {
 
 /* Sidebar ringkas untuk layar pendek agar menu akun tidak terpotong */
 @media (min-width: 901px) and (max-height: 700px) {
-  .sidebar { padding-top: 14px; padding-bottom: 10px; gap: 2px; }
+  .sidebar { padding-bottom: 10px; gap: 2px; }
   .sidebar-header { margin-bottom: 12px; }
   .create-button { margin-bottom: 10px; }
   .main-nav a, .sidebar-link { min-height: 36px; }

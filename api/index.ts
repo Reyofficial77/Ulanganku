@@ -442,20 +442,13 @@ async function route(ctx: Ctx) {
   }
 
   if (a === "health" && method === "GET") {
+    await assertIpRateLimit(ctx, "health", 30);
     const db = await getDbHealth();
     if (!db.ok && db.error) {
       console.error("Health check DB error:", db.error);
     }
     return json(res, db.ok ? 200 : 503, {
       ok: db.ok,
-      db: {
-        ok: db.ok,
-        active: db.active,
-        fallbackConfigured: db.fallbackConfigured,
-        fallbackActive: db.fallbackActive,
-        fallbackReason: db.fallbackReason,
-        sizeMb: db.sizeMb,
-      },
     });
   }
 
@@ -593,7 +586,10 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
   const [, b, c, d] = segs;
 
   if (b === "status" && method === "GET") return json(res, 200, await proStatus(user, req));
-  if (b === "trial" && method === "POST") return json(res, 200, await claimTrial(user, req));
+  if (b === "trial" && method === "POST") {
+    await assertDistributedRateLimit(res, "pro-trial", user.id, 5);
+    return json(res, 200, await claimTrial(user, req));
+  }
   if (b === "branding" && method === "GET") return json(res, 200, await getBranding(user));
   if (b === "branding" && method === "PUT") return json(res, 200, await saveBranding(user, ctx.body));
   if (b === "ai-config" && method === "GET") return json(res, 200, await getProAiConfig(user));
@@ -603,9 +599,13 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
   if (b === "ai" && c === "title" && method === "POST") return json(res, 200, await suggestTitle(user, ctx.body.texts));
   if (b === "checkout-info" && !c && method === "GET") return json(res, 200, await getCheckoutInfo(user));
   if (b === "orders" && c === "checkout" && !d && method === "POST") {
+    await assertDistributedRateLimit(res, "pro-checkout", user.id, 10);
     return json(res, 200, await checkoutOrder(user, ctx.body.plan, ctx.body.method));
   }
-  if (b === "orders" && !c && method === "POST") return json(res, 200, await createOrder(user));
+  if (b === "orders" && !c && method === "POST") {
+    await assertDistributedRateLimit(res, "pro-order", user.id, 10);
+    return json(res, 200, await createOrder(user));
+  }
   if (b === "orders" && c && !d && method === "GET") return json(res, 200, await getOrder(user, c));
   if (b === "orders" && c && d === "method" && method === "POST") {
     return json(res, 200, await chooseMethod(user, c, ctx.body.method, ctx.body.plan));
@@ -989,6 +989,7 @@ async function gradeDashboardAi(ctx: Ctx, userId: string) {
 /* --------------------------------- Gambar ------------------------------- */
 
 async function uploadImage(ctx: Ctx, userId: string) {
+  await assertDistributedRateLimit(ctx.res, "image-upload", userId, 30);
   const saved = await saveUploadedImage(userId, ctx.body.dataUrl, ctx.body.filename);
   return json(ctx.res, 201, { url: saved.url });
 }

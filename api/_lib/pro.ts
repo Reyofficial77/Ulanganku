@@ -218,20 +218,48 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
   const number = adminNumber();
   if (!number) throw new HttpError(503, "Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.");
 
-  const [row] = await q(
-    `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days)
-     VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7)
-     RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at`,
-    [
-      user.id,
-      user.email.toLowerCase(),
-      methodLabel,
-      plan.code,
-      plan.label,
-      plan.priceIdr,
-      plan.durationDays,
-    ],
+  const [existing] = await q(
+    "SELECT id FROM pro_orders WHERE user_id = $1 AND status IN ('pending', 'waiting_payment') ORDER BY created_at DESC LIMIT 1",
+    [user.id],
   );
+  const [row] = existing
+    ? await q(
+        `UPDATE pro_orders
+            SET email = $2,
+                status = 'waiting_payment',
+                payment_method = $3,
+                plan_code = $4,
+                plan_label = $5,
+                price_idr = $6,
+                duration_days = $7,
+                updated_at = now()
+          WHERE id = $1 AND user_id = $8
+          RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at`,
+        [
+          existing.id,
+          user.email.toLowerCase(),
+          methodLabel,
+          plan.code,
+          plan.label,
+          plan.priceIdr,
+          plan.durationDays,
+          user.id,
+        ],
+      )
+    : await q(
+        `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days)
+         VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7)
+         RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at`,
+        [
+          user.id,
+          user.email.toLowerCase(),
+          methodLabel,
+          plan.code,
+          plan.label,
+          plan.priceIdr,
+          plan.durationDays,
+        ],
+      );
 
   const id = row.id as string;
   const waUrl = buildWhatsappUrl(number, user, id, methodLabel, plan, plan.priceIdr);

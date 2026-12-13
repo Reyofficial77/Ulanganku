@@ -1263,6 +1263,13 @@ export async function handleRemoteMcp(ctx: RemoteCtx) {
   }
 
   if (Array.isArray(payload)) {
+    if (payload.length === 0 || payload.length > 20) {
+      return json(ctx.res, 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Batch JSON-RPC harus berisi 1 sampai 20 pesan." },
+      });
+    }
     const responses = (await Promise.all(payload.map((item) => handleJsonRpcMessage(item, user, ctx.origin)))).filter(Boolean);
     if (responses.length === 0) return ctx.res.status(202).end();
     const initProto = responses.find((r) => typeof r?.result?.protocolVersion === "string")?.result?.protocolVersion;

@@ -46,7 +46,7 @@ export async function exchangeCode(code: string, redirectUri: string) {
     audience: clientId,
   });
   if (!payload.sub || !payload.email) throw new Error("Profil Google tidak lengkap.");
-  if (payload.email_verified === false) throw new Error("Email Google belum terverifikasi.");
+  if (payload.email_verified !== true) throw new Error("Email Google belum terverifikasi.");
 
   return {
     id: String(payload.sub),

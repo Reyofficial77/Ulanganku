@@ -96,6 +96,7 @@ export function serializeCookie(
 /** Hanya izinkan redirect ke path internal. */
 export function safeNext(value: unknown, fallback = "/dashboard"): string {
   if (typeof value !== "string") return fallback;
-  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
+  // "|" adalah pemisah di cookie state OAuth; mengizinkannya membuka injeksi nilai nonce/flow (mis. "mcp:<id>").
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\") || value.includes("|") || /[\u0000-\u001f\u007f]/.test(value)) return fallback;
   return value;
 }

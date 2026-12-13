@@ -103,7 +103,7 @@ export function sanitizeQuestions(input: unknown): Question[] {
     const n = index + 1;
     const item = (raw ?? {}) as Record<string, any>;
     const id = typeof item.id === "string" && item.id.length > 0 && item.id.length <= 40 ? item.id : "";
-    if (!id || seen.has(id)) throw new HttpError(400, `ID soal ${n} tidak valid.`);
+    if (!id || id === "__proto__" || id === "constructor" || id === "prototype" || seen.has(id)) throw new HttpError(400, `ID soal ${n} tidak valid.`);
     seen.add(id);
     if (!KINDS.includes(item.kind as Kind)) throw new HttpError(400, `Tipe soal ${n} tidak valid.`);
     const submittedKind = item.kind as Kind;
