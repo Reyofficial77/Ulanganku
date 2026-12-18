@@ -650,7 +650,7 @@ const SCHEMA = [
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {
@@ -674,7 +674,7 @@ async function schemaIsCurrent(c: ReturnType<typeof neon>) {
 
 async function migrate(c: ReturnType<typeof neon>) {
   for (const statement of SCHEMA) await c.query(statement, []);
-  // Seed semua template secara bertahap (chunk 25 baris) agar migrasi 72+ template aman terhadap batas payload request.
+  // Seed semua template secara bertahap (chunk 25 baris) agar migrasi aman terhadap batas payload request.
   const seedRows = BUILTIN_TEMPLATES.map((item) => ({
     name: item.name, slug: item.slug, description: item.description,
     curriculum: item.curriculum, education_level: item.educationLevel, subject: item.subject,
@@ -715,6 +715,14 @@ async function migrate(c: ReturnType<typeof neon>) {
       [JSON.stringify(chunk)],
     );
   }
+  // Hapus template bawaan lama yang sudah tidak sesuai kurikulum/jenjang terbaru agar DB tidak penuh.
+  const activeSlugs = BUILTIN_TEMPLATES.map((item) => item.slug);
+  await c.query(
+    `DELETE FROM templates
+      WHERE is_builtin = true
+        AND NOT (slug = ANY($1::text[]))`,
+    [activeSlugs],
+  );
   await c.query("CREATE TABLE IF NOT EXISTS schema_meta (id INT PRIMARY KEY, version INT NOT NULL)", []);
   await c.query(
     "INSERT INTO schema_meta (id, version) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version",

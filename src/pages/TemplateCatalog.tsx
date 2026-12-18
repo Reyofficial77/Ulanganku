@@ -10,48 +10,19 @@ import { getFormatLabel } from "../lib/questions";
 import { Link, navigate } from "../lib/router";
 import { Shell, Topbar, useShell } from "./dashboard/shell";
 
-const CURRICULA = [
-  "Kurikulum Merdeka",
-  "Kurikulum 2013",
-  "Cambridge International",
-  "International Baccalaureate (IB)",
-  "US Common Core & NGSS",
-  "UK National Curriculum",
-  "Singapore MOE",
-];
+const CURRICULA = ["Kurikulum Merdeka"] as const;
 
-const EDUCATION_LEVELS = [
-  "SD / MI",
-  "SMP / MTs",
-  "SMA / MA",
-  "SMK / MAK",
-  "Primary",
-  "Lower Secondary",
-  "Upper Secondary (IGCSE)",
-  "Advanced (AS & A Level)",
-  "IB MYP",
-  "IB DP",
-  "Elementary School",
-  "Middle School",
-  "High School",
-  "Key Stage 2",
-  "Key Stage 3",
-  "Key Stage 4 (GCSE)",
-  "Primary (PSLE)",
-  "Secondary (O-Level)",
-];
+const EDUCATION_LEVELS = ["SD / MI", "SMP / MTs", "SMA / MA", "SMK / MAK"] as const;
 
 const SUBJECTS = [
   "Matematika",
   "Matematika Tingkat Lanjut",
-  "Matematika Peminatan",
   "Bahasa Indonesia",
   "Bahasa Inggris",
   "IPAS",
   "IPA",
   "IPS",
   "Pendidikan Pancasila",
-  "PPKn",
   "Pendidikan Agama dan Budi Pekerti",
   "Biologi",
   "Fisika",
@@ -61,19 +32,12 @@ const SUBJECTS = [
   "Sejarah",
   "Geografi",
   "Informatika",
+  "Koding dan Kecerdasan Artifisial",
+  "Seni Budaya",
+  "PJOK",
   "K3LH & Dasar Kejuruan",
   "Akuntansi & Keuangan Lembaga",
   "TKJ / RPL & Kewirausahaan",
-  "Mathematics",
-  "Science",
-  "Sciences",
-  "Biology",
-  "Chemistry",
-  "Physics",
-  "Computer Science",
-  "Computing",
-  "Economics",
-  "English Language Arts",
 ];
 
 const TYPES = [
@@ -263,17 +227,17 @@ export function TemplateCatalogView({ slug, embedded = false }: { slug?: string;
   }, [slug, loadDetail, loadList]);
 
   const curriculumOptions = useMemo(() => {
-    const present = new Set(templates.map((item) => item.curriculum).filter(Boolean));
-    return [...CURRICULA.filter((c) => present.has(c)), ...[...present].filter((c) => !CURRICULA.includes(c)).sort()];
+    const allowed = new Set<string>(CURRICULA);
+    const present = new Set(templates.map((item) => item.curriculum).filter((c) => allowed.has(c)));
+    return CURRICULA.filter((c) => present.has(c));
   }, [templates]);
+
+  const showCurriculumFilter = curriculumOptions.length > 1;
 
   const levelOptions = useMemo(() => {
     const scoped = curriculum ? templates.filter((item) => item.curriculum === curriculum) : templates;
     const present = new Set(scoped.map((item) => item.educationLevel).filter(Boolean));
-    return [
-      ...EDUCATION_LEVELS.filter((lvl) => present.has(lvl)),
-      ...[...present].filter((lvl) => !EDUCATION_LEVELS.includes(lvl)).sort(),
-    ];
+    return EDUCATION_LEVELS.filter((lvl) => present.has(lvl) || !templates.length);
   }, [templates, curriculum]);
 
   const gradeOptions = useMemo(() => {
@@ -864,7 +828,9 @@ export function TemplateCatalogView({ slug, embedded = false }: { slug?: string;
           <Icon name="book" size={15} />
           {loading
             ? t("Memuat katalog...", "Loading catalog...")
-            : t(`${templates.length} template · ${curriculumOptions.length} kurikulum`, `${templates.length} templates · ${curriculumOptions.length} curricula`)}
+            : showCurriculumFilter
+              ? t(`${templates.length} template · ${curriculumOptions.length} kurikulum`, `${templates.length} templates · ${curriculumOptions.length} curricula`)
+              : t(`${templates.length} template · Kurikulum Merdeka`, `${templates.length} templates · Kurikulum Merdeka`)}
         </div>
       </section>
 
@@ -918,18 +884,20 @@ export function TemplateCatalogView({ slug, embedded = false }: { slug?: string;
           </label>
         </div>
 
-        <div className="template-taxonomy-bar">
-          <label className="template-filter-select">
-            <span>{t("Kurikulum", "Curriculum")}</span>
-            <select value={curriculum} onChange={(event) => handleCurriculumChange(event.target.value)}>
-              <option value="">{t("Semua kurikulum", "All curricula")}</option>
-              {curriculumOptions.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className={showCurriculumFilter ? "template-taxonomy-bar" : "template-taxonomy-bar template-taxonomy-bar-3"}>
+          {showCurriculumFilter && (
+            <label className="template-filter-select">
+              <span>{t("Kurikulum", "Curriculum")}</span>
+              <select value={curriculum} onChange={(event) => handleCurriculumChange(event.target.value)}>
+                <option value="">{t("Semua kurikulum", "All curricula")}</option>
+                {curriculumOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <label className="template-filter-select">
             <span>{t("Jenjang", "Education level")}</span>
@@ -944,7 +912,7 @@ export function TemplateCatalogView({ slug, embedded = false }: { slug?: string;
           </label>
 
           <label className="template-filter-select">
-            <span>{t("Kelas / Stage", "Grade / Stage")}</span>
+            <span>{t("Kelas / Fase", "Grade / Phase")}</span>
             <select value={grade} onChange={(event) => handleGradeChange(event.target.value)}>
               <option value="">{t("Semua kelas", "All grades")}</option>
               {gradeOptions.map((item) => (
@@ -1352,34 +1320,30 @@ function TemplateFormModal({
         <div className="template-form-grid">
           <label className="field">
             <span>{t("Kurikulum", "Curriculum")}</span>
-            <input
-              list="template-curriculum-options"
-              maxLength={80}
-              value={form.curriculum}
+            <select
+              value={CURRICULA.includes(form.curriculum as (typeof CURRICULA)[number]) ? form.curriculum : CURRICULA[0]}
               onChange={(event) => onChange("curriculum", event.target.value)}
-              placeholder="Kurikulum Merdeka"
-            />
-            <datalist id="template-curriculum-options">
+            >
               {CURRICULA.map((item) => (
-                <option key={item} value={item} />
+                <option key={item} value={item}>
+                  {item}
+                </option>
               ))}
-            </datalist>
+            </select>
           </label>
 
           <label className="field">
             <span>{t("Jenjang", "Education level")}</span>
-            <input
-              list="template-level-options"
-              maxLength={60}
-              value={form.educationLevel}
+            <select
+              value={EDUCATION_LEVELS.includes(form.educationLevel as (typeof EDUCATION_LEVELS)[number]) ? form.educationLevel : EDUCATION_LEVELS[1]}
               onChange={(event) => onChange("educationLevel", event.target.value)}
-              placeholder="SMP / MTs"
-            />
-            <datalist id="template-level-options">
+            >
               {EDUCATION_LEVELS.map((item) => (
-                <option key={item} value={item} />
+                <option key={item} value={item}>
+                  {item}
+                </option>
               ))}
-            </datalist>
+            </select>
           </label>
 
           <label className="field">
@@ -1399,7 +1363,7 @@ function TemplateFormModal({
           </label>
 
           <label className="field">
-            <span>{t("Kelas / Stage", "Grade / Stage")}</span>
+            <span>{t("Kelas / Fase", "Grade / Phase")}</span>
             <input
               maxLength={80}
               value={form.gradeLevel}

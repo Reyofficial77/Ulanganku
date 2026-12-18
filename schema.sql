@@ -421,4 +421,4 @@ ALTER TABLE templates ADD COLUMN IF NOT EXISTS curriculum TEXT NOT NULL DEFAULT 
 ALTER TABLE templates ADD COLUMN IF NOT EXISTS education_level TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS templates_taxonomy_idx ON templates (curriculum, education_level, grade_level, subject, status, visibility);
 
--- API akan mengisi template bawaan (72 template) dan mengelola schema_meta otomatis.
+-- API akan mengisi template bawaan (47 template Kurikulum Merdeka) dan mengelola schema_meta otomatis.

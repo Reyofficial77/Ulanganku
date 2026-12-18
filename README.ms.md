@@ -16,7 +16,7 @@ Untuk panduan pemasangan tempatan, pemboleh ubah persekitaran, Google OAuth, pan
 - **Murid menjawab tanpa log masuk**: Murid hanya membuka pautan `/{namaUjian}` dan mengisi nama penuh tanpa akaun Google.
 - **9 format soalan + kandungan kaya**: Menyokong aneka pilihan, pilihan berganda, benar/salah, jawapan ringkas, isi tempat kosong, numerik, padanan, susunan, dan esei, termasuk petikan bacaan Markdown, jadual Markdown, gambar soalan, dan paparan pecahan menegak.
 - **Penilaian AI automatik + semakan guru**: Jawapan ringkas, isi tempat kosong, numerik, dan esei dinilai oleh Gemini (`gemini-3.5-flash-lite`) dan guru boleh menyemak atau melaraskan markah di halaman **Keputusan**.
-- **72 Templat Soalan Mengikut Kurikulum**: Templat terbina dalam merangkumi 7 kurikulum (**Kurikulum Merdeka**, **Kurikulum 2013**, **Cambridge International**, **International Baccalaureate (IB)**, **US Common Core & NGSS**, **UK National Curriculum**, dan **Singapore MOE**), lengkap dengan penapis kurikulum/tahap/kelas/subjek, nama pencipta, dan pratonton soalan.
+- **47 Templat Soalan Kurikulum Merdeka**: Templat terbina dalam merangkumi tahap **SD / MI**, **SMP / MTs**, **SMA / MA**, dan **SMK / MAK** selaras dengan Kurikulum Merdeka terkini, lengkap dengan penapis tahap/kelas/subjek, nama pencipta, dan pratonton soalan.
 - **Pemantauan langsung & analitik**: Pantau peserta yang sedang menjawab, terputus sambungan, atau telah menghantar berserta taburan markah.
 - **Integrasi MCP Jauh & Tempatan**: Sambungkan pembantu AI (ChatGPT, Claude, Cursor, Antigravity, Gemini CLI) melalui `/api/mcp` atau `mcp/server.ts`.
 

@@ -600,32 +600,18 @@ export default function Editor({ id }: { id: string }) {
             <div className="template-form-grid">
               <label className="field">
                 <span>{t("Kurikulum", "Curriculum")}</span>
-                <input list="editor-template-curriculum" maxLength={80} value={templateSaveCurriculum} onChange={(event) => setTemplateSaveCurriculum(event.target.value)} />
-                <datalist id="editor-template-curriculum">
-                  <option value="Kurikulum Merdeka" />
-                  <option value="Kurikulum 2013" />
-                  <option value="Cambridge International" />
-                  <option value="International Baccalaureate (IB)" />
-                  <option value="US Common Core & NGSS" />
-                  <option value="UK National Curriculum" />
-                  <option value="Singapore MOE" />
-                </datalist>
+                <select value={templateSaveCurriculum} onChange={(event) => setTemplateSaveCurriculum(event.target.value)}>
+                  <option value="Kurikulum Merdeka">Kurikulum Merdeka</option>
+                </select>
               </label>
               <label className="field">
                 <span>{t("Jenjang", "Education level")}</span>
-                <input list="editor-template-level" maxLength={60} value={templateSaveLevel} onChange={(event) => setTemplateSaveLevel(event.target.value)} />
-                <datalist id="editor-template-level">
-                  <option value="SD / MI" />
-                  <option value="SMP / MTs" />
-                  <option value="SMA / MA" />
-                  <option value="SMK / MAK" />
-                  <option value="Primary" />
-                  <option value="Lower Secondary" />
-                  <option value="Upper Secondary (IGCSE)" />
-                  <option value="Advanced (AS & A Level)" />
-                  <option value="IB MYP" />
-                  <option value="IB DP" />
-                </datalist>
+                <select value={templateSaveLevel} onChange={(event) => setTemplateSaveLevel(event.target.value)}>
+                  <option value="SD / MI">SD / MI</option>
+                  <option value="SMP / MTs">SMP / MTs</option>
+                  <option value="SMA / MA">SMA / MA</option>
+                  <option value="SMK / MAK">SMK / MAK</option>
+                </select>
               </label>
             </div>
             <label className="field"><span>{t("Mata pelajaran", "Subject")}</span><input required maxLength={60} value={templateSaveSubject} onChange={(event) => setTemplateSaveSubject(event.target.value)} /></label>

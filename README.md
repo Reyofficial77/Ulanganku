@@ -37,7 +37,7 @@ Namun dalam praktiknya, Google Form dirancang sebagai pembuat formulir dan surve
   - Mode **Preview** interaktif untuk menguji ulangan dari sudut pandang murid sebelum dipublikasikan, plus kustomisasi banner ulangan, warna aksen, nama, dan logo sekolah (PRO).
 - **Auto-save & pemulihan sesi**: jawaban murid tersimpan otomatis berkala; jika koneksi terputus atau tab tertutup, murid dapat melanjutkan sesi pada perangkat yang sama.
 - **Live monitoring & analitik**: pantau peserta yang sedang mengerjakan, terputus, atau selesai beserta distribusi nilai dan deteksi soal tersulit.
-- **Template, Bantuan AI, & MCP**: tersedia 72 template soal bawaan siap pakai lintas 7 kurikulum (Kurikulum Merdeka, Kurikulum 2013, Cambridge International, IB, US Common Core & NGSS, UK National Curriculum, dan Singapore MOE), katalog template publik/pribadi dengan nama kreator, generator soal AI batch hingga 200 soal dengan distribusi kunci A/B/C/D seimbang, serta integrasi Remote & Local MCP agar AI Agent (ChatGPT, Claude, Cursor, Antigravity, Gemini CLI) dapat menyusun ulangan langsung ke dashboard guru.
+- **Template, Bantuan AI, & MCP**: tersedia 47 template soal bawaan siap pakai sesuai Kurikulum Merdeka (jenjang SD/MI, SMP/MTs, SMA/MA, dan SMK/MAK), katalog template publik/pribadi dengan nama kreator, generator soal AI batch hingga 200 soal dengan distribusi kunci A/B/C/D seimbang, serta integrasi Remote & Local MCP agar AI Agent (ChatGPT, Claude, Cursor, Antigravity, Gemini CLI) dapat menyusun ulangan langsung ke dashboard guru.
 
 ---
 

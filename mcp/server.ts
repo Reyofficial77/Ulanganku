@@ -964,8 +964,8 @@ server.tool(
   "Cari dan lihat daftar template ulangan bawaan (publik) maupun template pribadi milik guru.",
   {
     query: z.string().max(100).optional().describe("Kata kunci pencarian nama/deskripsi/mapel/kreator"),
-    curriculum: z.string().max(80).optional().describe("Filter kurikulum (mis. Kurikulum Merdeka, Cambridge International)"),
-    level: z.string().max(60).optional().describe("Filter jenjang pendidikan (mis. SD / MI, SMP / MTs, SMA / MA, IGCSE)"),
+    curriculum: z.string().max(80).optional().describe("Filter kurikulum (Kurikulum Merdeka)"),
+    level: z.string().max(60).optional().describe("Filter jenjang pendidikan (SD / MI, SMP / MTs, SMA / MA, SMK / MAK)"),
     subject: z.string().max(60).optional().describe("Filter mata pelajaran"),
     grade: z.string().max(80).optional().describe("Filter kelas/stage"),
   },
