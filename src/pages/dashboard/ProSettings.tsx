@@ -17,24 +17,33 @@ const PRESETS = ["#1b78c8", "#0f766e", "#15803d", "#b45309", "#be123c", "#6d28d9
 const HEX = /^#[0-9a-f]{6}$/i;
 const DEFAULT_ACCENT = "#1b78c8";
 
+function parseProTab(search: string): ProTab {
+  const qTab = (new URLSearchParams(search).get("tab") ?? "").toLowerCase();
+  if (qTab === "school" || qTab === "sekolah") return "school";
+  if (qTab === "branding" || qTab === "tampilan") return "branding";
+  const hash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "").toLowerCase() : "";
+  return hash === "school" || hash === "sekolah" ? "school" : "branding";
+}
+
 export default function ProSettings() {
   const { prefs, t } = usePreferences();
   const activeTheme = resolveTheme(prefs.theme);
   useTitle(`${t("Fitur PRO", "PRO Features")} - Ulanganku`, true);
   const { notify } = useShell();
-  const { params } = useLocation();
-  const initialTab = (): ProTab => {
-    const qTab = (params.get("tab") ?? "").toLowerCase();
-    const hash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "").toLowerCase() : "";
-    return qTab === "school" || qTab === "sekolah" || hash === "school" || hash === "sekolah" ? "school" : "branding";
-  };
-  const [activeTab, setActiveTab] = useState<ProTab>(initialTab);
+  const { search } = useLocation();
+  const [activeTab, setActiveTab] = useState<ProTab>(() => parseProTab(search));
 
   useEffect(() => {
-    const qTab = (params.get("tab") ?? "").toLowerCase();
-    if (qTab === "school" || qTab === "sekolah") setActiveTab("school");
-    else if (qTab === "branding" || qTab === "tampilan") setActiveTab("branding");
-  }, [params]);
+    setActiveTab(parseProTab(search));
+  }, [search]);
+
+  function selectTab(nextTab: ProTab) {
+    setActiveTab(nextTab);
+    navigate(nextTab === "school" ? "/dashboard/pro?tab=school" : "/dashboard/pro", {
+      replace: true,
+      scroll: false,
+    });
+  }
 
   const { data, error, loading, reload } = useApi<Data>("/pro/branding");
   const {
@@ -190,7 +199,7 @@ export default function ProSettings() {
               role="tab"
               aria-selected={activeTab === "branding"}
               className={activeTab === "branding" ? "tab tab-on" : "tab"}
-              onClick={() => setActiveTab("branding")}
+              onClick={() => selectTab("branding")}
             >
               <Icon name="image" size={14} /> {t("Tampilan ulangan", "Exam branding")}
             </button>
@@ -199,7 +208,7 @@ export default function ProSettings() {
               role="tab"
               aria-selected={activeTab === "school"}
               className={activeTab === "school" ? "tab tab-on" : "tab"}
-              onClick={() => setActiveTab("school")}
+              onClick={() => selectTab("school")}
             >
               <Icon name="users" size={14} /> {t("Paket Sekolah & Anggota", "School Plan & Members")}
               {schoolData?.active && schoolData.plan && (

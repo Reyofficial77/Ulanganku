@@ -1,14 +1,16 @@
-import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 const EVENT = "ulanganku:navigate";
 
-export function navigate(to: string, options: { replace?: boolean } = {}) {
+export function navigate(to: string, options: { replace?: boolean; scroll?: boolean } = {}) {
   const current = window.location.pathname + window.location.search;
   if (to !== current) {
     window.history[options.replace ? "replaceState" : "pushState"](null, "", to);
     window.dispatchEvent(new Event(EVENT));
   }
-  window.scrollTo(0, 0);
+  if (options.scroll !== false) {
+    window.scrollTo(0, 0);
+  }
 }
 
 function subscribe(callback: () => void) {
@@ -27,7 +29,8 @@ export function useLocation() {
   const index = full.indexOf("?");
   const pathname = index === -1 ? full : full.slice(0, index);
   const search = index === -1 ? "" : full.slice(index);
-  return { pathname, search, params: new URLSearchParams(search) };
+  const params = useMemo(() => new URLSearchParams(search), [search]);
+  return { pathname, search, params };
 }
 
 type LinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & { to: string };

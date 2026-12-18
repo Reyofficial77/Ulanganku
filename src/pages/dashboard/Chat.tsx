@@ -145,7 +145,7 @@ export default function Chat({ conversationId }: { conversationId?: string }) {
   const { t } = usePreferences();
   useTitle(`${t("Chat", "Chat")} - Ulanganku`, true);
   const { user } = useAuth();
-  const { menuOpen, notify, openMenu } = useShell();
+  const { menuExpanded, notify, openMenu } = useShell();
   const { params } = useLocation();
 
   const myEmail = (user?.email ?? "").trim().toLowerCase();
@@ -1080,12 +1080,11 @@ export default function Chat({ conversationId }: { conversationId?: string }) {
           type="button"
           className="mobile-menu chat-gate-menu-btn"
           aria-label={t("Buka menu navigasi", "Open navigation menu")}
-          aria-expanded={menuOpen}
+          aria-expanded={menuExpanded}
           aria-controls="dashboard-sidebar"
           onClick={openMenu}
         >
           <Icon name="menu" size={20} />
-          <span>{t("Menu", "Menu")}</span>
         </button>
         <E2eeSetupView
           userId={userId}
@@ -1139,13 +1138,13 @@ export default function Chat({ conversationId }: { conversationId?: string }) {
             <div className="chat-list-actions-row">
               <button
                 type="button"
-                className="icon-button chat-mobile-nav-btn"
+                className="mobile-menu chat-mobile-nav-btn"
                 aria-label={t("Buka menu navigasi", "Open navigation menu")}
-                aria-expanded={menuOpen}
+                aria-expanded={menuExpanded}
                 aria-controls="dashboard-sidebar"
                 onClick={openMenu}
               >
-                <Icon name="menu" size={18} />
+                <Icon name="menu" size={20} />
               </button>
               <div className="chat-list-actions">
                 <button

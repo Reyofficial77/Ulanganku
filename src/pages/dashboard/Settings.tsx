@@ -30,24 +30,32 @@ const README_PLACEHOLDER_EN = `# Conversation Topics
 - Use clear, concise, and structured English.
 - Include concrete examples when explaining new concepts.`;
 
+function parseSettingsTab(search: string): SettingsTab {
+  const q = (new URLSearchParams(search).get("tab") ?? "").toLowerCase();
+  if (q === "asisten" || q === "assistant") return "assistant";
+  if (q === "tampilan" || q === "appearance") return "appearance";
+  const hash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "").toLowerCase() : "";
+  return hash === "asisten" || hash === "assistant" ? "assistant" : "appearance";
+}
+
 export default function Settings() {
   const { prefs, setTheme, setAccent, resetAppearance, t } = usePreferences();
   useTitle(`${t("Pengaturan", "Settings")} - Ulanganku`, true);
   const { notify } = useShell();
-  const { params } = useLocation();
-
-  const initialTab = (): SettingsTab => {
-    const q = (params.get("tab") ?? "").toLowerCase();
-    const hash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "").toLowerCase() : "";
-    if (q === "asisten" || q === "assistant" || hash === "asisten" || hash === "assistant") return "assistant";
-    return "appearance";
-  };
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const { search } = useLocation();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => parseSettingsTab(search));
 
   useEffect(() => {
-    const q = (params.get("tab") ?? "").toLowerCase();
-    if (q === "asisten" || q === "assistant") setActiveTab("assistant");
-  }, [params]);
+    setActiveTab(parseSettingsTab(search));
+  }, [search]);
+
+  function selectTab(nextTab: SettingsTab) {
+    setActiveTab(nextTab);
+    navigate(nextTab === "assistant" ? "/dashboard/pengaturan?tab=assistant" : "/dashboard/pengaturan", {
+      replace: true,
+      scroll: false,
+    });
+  }
 
   const { apiKeys: storedGeminiKeys, hasApiKey, saveApiKeys, clearApiKeys } = useUserGeminiApiKeys();
   const [geminiKeyInputs, setGeminiKeyInputs] = useState<string[]>(() =>
@@ -202,7 +210,7 @@ export default function Settings() {
               role="tab"
               aria-selected={activeTab === "appearance"}
               className={activeTab === "appearance" ? "tab tab-on" : "tab"}
-              onClick={() => setActiveTab("appearance")}
+              onClick={() => selectTab("appearance")}
             >
               <Icon name="sun" size={14} /> {t("Tampilan", "Appearance")}
             </button>
@@ -211,7 +219,7 @@ export default function Settings() {
               role="tab"
               aria-selected={activeTab === "assistant"}
               className={activeTab === "assistant" ? "tab tab-on" : "tab"}
-              onClick={() => setActiveTab("assistant")}
+              onClick={() => selectTab("assistant")}
             >
               <Icon name="sparkle" size={14} /> {t("Asisten", "Assistant")}
               {hasApiKey && <span>BYOK</span>}

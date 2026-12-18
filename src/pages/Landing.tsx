@@ -476,8 +476,7 @@ export default function Landing() {
               aria-label={mobileMenuOpen ? t("Tutup menu navigasi", "Close navigation menu") : t("Buka menu navigasi", "Open navigation menu")}
               onClick={() => setMobileMenuOpen((open) => !open)}
             >
-              <Icon name={mobileMenuOpen ? "close" : "menu"} size={18} />
-              <span>{t("Menu", "Menu")}</span>
+              <Icon name={mobileMenuOpen ? "close" : "menu"} size={20} />
             </button>
           </div>
         </div>

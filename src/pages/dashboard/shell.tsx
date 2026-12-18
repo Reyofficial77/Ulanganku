@@ -1,4 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type TouchEvent as ReactTouchEvent,
+} from "react";
 import { Avatar, Modal } from "../../components/ui";
 import { Brand, Icon } from "../../components/Icon";
 import { api, type Exam, type User } from "../../lib/api";
@@ -7,8 +19,69 @@ import { Link, navigate, useLocation } from "../../lib/router";
 import DeferredChatbot from "../../components/DeferredChatbot";
 import ProCard from "./ProCard";
 
+const SIDEBAR_WIDTH_KEY = "ulanganku_dashboard_sidebar_width";
+const SIDEBAR_HIDDEN_KEY = "ulanganku_dashboard_sidebar_hidden";
+const DEFAULT_SIDEBAR_WIDTH = 248;
+const MIN_SIDEBAR_WIDTH = 208;
+const MAX_SIDEBAR_WIDTH = 360;
+const MIN_WORKSPACE_WIDTH = 520;
+const HIDE_SIDEBAR_THRESHOLD = 140;
+const REOPEN_SIDEBAR_THRESHOLD = 164;
+const MOBILE_MEDIA_QUERY = "(max-width: 960px)";
+
+function getMaxSidebarWidth(viewportWidth?: number): number {
+  const vw = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
+  if (!vw || vw <= 0) return MAX_SIDEBAR_WIDTH;
+  return Math.max(
+    MIN_SIDEBAR_WIDTH,
+    Math.min(MAX_SIDEBAR_WIDTH, Math.floor(Math.min(vw * 0.35, vw - MIN_WORKSPACE_WIDTH))),
+  );
+}
+
+function clampSidebarWidth(width: number, maxWidth = MAX_SIDEBAR_WIDTH): number {
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxWidth, Math.round(width)));
+}
+
+function readInitialSidebarWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_WIDTH && raw <= MAX_SIDEBAR_WIDTH) {
+      return Math.round(raw);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
+}
+
+function readInitialSidebarHidden(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistSidebarWidth(width: number) {
+  try {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function persistSidebarHidden(hidden: boolean) {
+  try {
+    localStorage.setItem(SIDEBAR_HIDDEN_KEY, hidden ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+}
+
 type ShellContext = {
   menuOpen: boolean;
+  sidebarHidden: boolean;
+  menuExpanded: boolean;
   openMenu: () => void;
   createExam: () => Promise<void>;
   creating: boolean;
@@ -17,6 +90,8 @@ type ShellContext = {
 
 const Ctx = createContext<ShellContext>({
   menuOpen: false,
+  sidebarHidden: false,
+  menuExpanded: false,
   openMenu: () => {},
   createExam: async () => {},
   creating: false,
@@ -26,20 +101,19 @@ const Ctx = createContext<ShellContext>({
 export const useShell = () => useContext(Ctx);
 
 export function Topbar({ title, children }: { title: ReactNode; children?: ReactNode }) {
-  const { menuOpen, openMenu } = useShell();
+  const { menuExpanded, openMenu } = useShell();
   const { t } = usePreferences();
   return (
     <header className="topbar">
       <button
         type="button"
         className="mobile-menu"
-        aria-label={t("Buka menu navigasi", "Open navigation menu")}
-        aria-expanded={menuOpen}
+        aria-label={menuExpanded ? t("Tutup menu navigasi", "Close navigation menu") : t("Buka menu navigasi", "Open navigation menu")}
+        aria-expanded={menuExpanded}
         aria-controls="dashboard-sidebar"
         onClick={openMenu}
       >
         <Icon name="menu" size={20} />
-        <span className="mobile-menu-label">{t("Menu", "Menu")}</span>
       </button>
       <div className="topbar-title">{title}</div>
       <div className="topbar-actions">{children}</div>
@@ -51,6 +125,15 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
   const { pathname } = useLocation();
   const { prefs, setLanguage, t } = usePreferences();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readInitialSidebarWidth);
+  const [maxSidebarWidth, setMaxSidebarWidth] = useState<number>(() => getMaxSidebarWidth());
+  const [sidebarHidden, setSidebarHidden] = useState<boolean>(readInitialSidebarHidden);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [collapseHint, setCollapseHint] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia(MOBILE_MEDIA_QUERY).matches : false,
+  );
+  const [mobileDragX, setMobileDragX] = useState<number | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -59,9 +142,52 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const toastTimer = useRef<number>(0);
   const accountWrapRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
   const sidebarCloseRef = useRef<HTMLButtonElement>(null);
   const menuReturnFocusRef = useRef<HTMLElement | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const mobileDragXRef = useRef<number | null>(null);
+  const mobileSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    locked: "x" | "y" | null;
+    width: number;
+  } | null>(null);
   const isChatRoute = pathname.startsWith("/dashboard/chat");
+
+  useEffect(() => {
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
+    const syncLayout = () => {
+      const mobile = mql.matches;
+      setIsMobileViewport(mobile);
+      if (!mobile) {
+        mobileDragXRef.current = null;
+        setMobileDragX(null);
+        mobileSwipeRef.current = null;
+      }
+      const nextMax = getMaxSidebarWidth(window.innerWidth);
+      setMaxSidebarWidth(nextMax);
+      setSidebarWidth((prev) => clampSidebarWidth(prev, nextMax));
+    };
+    syncLayout();
+    mql.addEventListener("change", syncLayout);
+    window.addEventListener("resize", syncLayout);
+    return () => {
+      mql.removeEventListener("change", syncLayout);
+      window.removeEventListener("resize", syncLayout);
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      mobileDragXRef.current = null;
+      setMobileDragX(null);
+      mobileSwipeRef.current = null;
+    }
+  }, [menuOpen]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -204,9 +330,181 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
     }
   }, [notify]);
 
+  const effectiveSidebarWidth = clampSidebarWidth(sidebarWidth, maxSidebarWidth);
+  const menuExpanded = isMobileViewport ? menuOpen : !sidebarHidden;
+
+  const openMenu = useCallback(() => {
+    if (window.matchMedia(MOBILE_MEDIA_QUERY).matches) {
+      setMenuOpen((open) => !open);
+      return;
+    }
+    setSidebarHidden((hidden) => {
+      const next = !hidden;
+      persistSidebarHidden(next);
+      return next;
+    });
+  }, []);
+
+  const handleSidebarResizeStart = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || isMobileViewport) return;
+      e.preventDefault();
+      resizeCleanupRef.current?.();
+      const handleEl = e.currentTarget;
+      const pointerId = e.pointerId;
+      try {
+        handleEl.setPointerCapture?.(pointerId);
+      } catch {
+        // ignore pointer capture failures
+      }
+
+      const startX = e.clientX;
+      const startedHidden = sidebarHidden;
+      const startWidth = startedHidden ? 0 : effectiveSidebarWidth;
+      let latestWidth = effectiveSidebarWidth;
+      let latestHidden = startedHidden;
+      let moved = false;
+      setResizingSidebar(true);
+      setCollapseHint(false);
+
+      const onMove = (ev: PointerEvent) => {
+        const liveMax = getMaxSidebarWidth(window.innerWidth);
+        const rawWidth = startedHidden ? ev.clientX : startWidth + (ev.clientX - startX);
+        if (Math.abs(ev.clientX - startX) >= 4) moved = true;
+
+        if (!latestHidden) {
+          if (rawWidth <= HIDE_SIDEBAR_THRESHOLD) {
+            latestHidden = true;
+            setSidebarHidden(true);
+            setCollapseHint(false);
+          } else if (rawWidth < MIN_SIDEBAR_WIDTH) {
+            latestWidth = MIN_SIDEBAR_WIDTH;
+            setSidebarWidth(MIN_SIDEBAR_WIDTH);
+            setCollapseHint(true);
+          } else {
+            latestWidth = clampSidebarWidth(rawWidth, liveMax);
+            setSidebarWidth(latestWidth);
+            setCollapseHint(false);
+          }
+        } else {
+          const reopenThreshold = startedHidden ? 120 : REOPEN_SIDEBAR_THRESHOLD;
+          if (rawWidth >= reopenThreshold) {
+            latestHidden = false;
+            latestWidth = clampSidebarWidth(Math.max(rawWidth, MIN_SIDEBAR_WIDTH), liveMax);
+            setSidebarHidden(false);
+            setSidebarWidth(latestWidth);
+            setCollapseHint(false);
+          }
+        }
+      };
+
+      const cleanup = (persist: boolean) => {
+        setResizingSidebar(false);
+        setCollapseHint(false);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("blur", onCancel);
+        try {
+          if (handleEl.hasPointerCapture?.(pointerId)) {
+            handleEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        resizeCleanupRef.current = null;
+        if (!persist) return;
+        if (startedHidden && !moved) {
+          const restored = clampSidebarWidth(sidebarWidth, getMaxSidebarWidth(window.innerWidth));
+          setSidebarHidden(false);
+          setSidebarWidth(restored);
+          persistSidebarHidden(false);
+          persistSidebarWidth(restored);
+        } else {
+          persistSidebarWidth(latestWidth);
+          persistSidebarHidden(latestHidden);
+        }
+      };
+
+      const onUp = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+
+      resizeCleanupRef.current = () => cleanup(false);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("blur", onCancel);
+    },
+    [isMobileViewport, sidebarHidden, effectiveSidebarWidth, sidebarWidth],
+  );
+
+  const handleMobileTouchStart = useCallback(
+    (e: ReactTouchEvent<HTMLElement>) => {
+      if (!menuOpen || !isMobileViewport || e.touches.length !== 1) {
+        mobileSwipeRef.current = null;
+        return;
+      }
+      if (e.target instanceof Element && e.target.closest("input, textarea, select")) {
+        mobileSwipeRef.current = null;
+        return;
+      }
+      const touch = e.touches[0];
+      if (!touch) return;
+      mobileSwipeRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: Date.now(),
+        locked: null,
+        width: sidebarRef.current?.offsetWidth || 280,
+      };
+    },
+    [menuOpen, isMobileViewport],
+  );
+
+  const handleMobileTouchMove = useCallback(
+    (e: ReactTouchEvent<HTMLElement>) => {
+      const swipe = mobileSwipeRef.current;
+      if (!swipe || !menuOpen || !isMobileViewport || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const dx = touch.clientX - swipe.startX;
+      const dy = touch.clientY - swipe.startY;
+      if (!swipe.locked) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.2 && dx < 0) {
+          swipe.locked = "x";
+        } else {
+          swipe.locked = "y";
+          return;
+        }
+      }
+      if (swipe.locked === "x") {
+        const clamped = Math.min(0, Math.max(-swipe.width, dx));
+        mobileDragXRef.current = clamped;
+        setMobileDragX(clamped);
+      }
+    },
+    [menuOpen, isMobileViewport],
+  );
+
+  const handleMobileTouchEnd = useCallback((isCancel = false) => {
+    const swipe = mobileSwipeRef.current;
+    const dragged = mobileDragXRef.current;
+    mobileSwipeRef.current = null;
+    mobileDragXRef.current = null;
+    setMobileDragX(null);
+    if (!swipe || swipe.locked !== "x" || isCancel || dragged === null) return;
+    const elapsed = Date.now() - swipe.startTime;
+    const hideByDistance = dragged <= -Math.min(90, swipe.width * 0.3);
+    const hideByVelocity = dragged <= -48 && elapsed < 260;
+    if (hideByDistance || hideByVelocity) {
+      setMenuOpen(false);
+    }
+  }, []);
+
   const value = useMemo(
-    () => ({ menuOpen, openMenu: () => setMenuOpen((open) => !open), createExam, creating, notify }),
-    [menuOpen, createExam, creating, notify],
+    () => ({ menuOpen, sidebarHidden, menuExpanded, openMenu, createExam, creating, notify }),
+    [menuOpen, sidebarHidden, menuExpanded, openMenu, createExam, creating, notify],
   );
 
   const nav = [
@@ -218,10 +516,37 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
     { to: "/dashboard/pro", label: t("Fitur PRO", "PRO Features"), icon: "sparkle", match: (p: string) => p.startsWith("/dashboard/pro"), badge: 0 },
   ] as const;
 
+  const appShellClass = [
+    "app-shell",
+    sidebarHidden ? "app-shell-sidebar-hidden" : "",
+    resizingSidebar ? "app-shell-resizing" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const sidebarClass = [
+    "sidebar",
+    menuOpen ? "sidebar-open" : "",
+    collapseHint ? "sidebar-collapse-hint" : "",
+    mobileDragX !== null ? "sidebar-dragging-mobile" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <Ctx.Provider value={value}>
-      <div className="app-shell">
-        <aside id="dashboard-sidebar" className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+      <div className={appShellClass} style={{ "--sidebar-width": `${effectiveSidebarWidth}px` } as CSSProperties}>
+        <aside
+          ref={sidebarRef}
+          id="dashboard-sidebar"
+          className={sidebarClass}
+          style={mobileDragX !== null ? { transform: `translateX(${mobileDragX}px)` } : undefined}
+          aria-hidden={!isMobileViewport && sidebarHidden ? true : undefined}
+          onTouchStart={handleMobileTouchStart}
+          onTouchMove={handleMobileTouchMove}
+          onTouchEnd={() => handleMobileTouchEnd(false)}
+          onTouchCancel={() => handleMobileTouchEnd(true)}
+        >
           <div className="sidebar-header">
             <Link to="/dashboard" className="sidebar-brand" aria-label={t("Beranda dashboard", "Dashboard home")}>
               <Brand />
@@ -261,7 +586,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
           <ProCard notify={notify} />
 
           <Link to="/" className="sidebar-link">
-            <Icon name="external" size={17} /> {t("Halaman utama", "Home page")}
+            <Icon name="external" size={17} /> <span className="nav-label">{t("Halaman utama", "Home page")}</span>
           </Link>
 
           <div className="account-menu-wrap" ref={accountWrapRef}>
@@ -376,6 +701,80 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
             </div>
           </div>
         </aside>
+
+        <div
+          className={`sidebar-resize-handle ${resizingSidebar ? "sidebar-resize-handle-dragging" : ""} ${collapseHint ? "sidebar-resize-handle-collapse" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-controls="dashboard-sidebar"
+          aria-label={t("Geser lebar sidebar atau tarik ke kiri untuk menyembunyikan", "Resize sidebar or drag left to hide")}
+          aria-valuemin={0}
+          aria-valuemax={maxSidebarWidth}
+          aria-valuenow={sidebarHidden ? 0 : effectiveSidebarWidth}
+          aria-valuetext={sidebarHidden ? t("Tersembunyi", "Hidden") : `${effectiveSidebarWidth}px`}
+          tabIndex={0}
+          onPointerDown={handleSidebarResizeStart}
+          onDoubleClick={() => {
+            if (isMobileViewport) return;
+            const reset = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH, maxSidebarWidth);
+            setSidebarHidden(false);
+            setSidebarWidth(reset);
+            persistSidebarHidden(false);
+            persistSidebarWidth(reset);
+          }}
+          onKeyDown={(e) => {
+            if (isMobileViewport) return;
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              if (!sidebarHidden && effectiveSidebarWidth <= MIN_SIDEBAR_WIDTH) {
+                setSidebarHidden(true);
+                persistSidebarHidden(true);
+              } else if (!sidebarHidden) {
+                const next = clampSidebarWidth(effectiveSidebarWidth - 16, maxSidebarWidth);
+                setSidebarWidth(next);
+                persistSidebarWidth(next);
+              }
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              if (sidebarHidden) {
+                const next = clampSidebarWidth(sidebarWidth, maxSidebarWidth);
+                setSidebarHidden(false);
+                setSidebarWidth(next);
+                persistSidebarHidden(false);
+                persistSidebarWidth(next);
+              } else {
+                const next = clampSidebarWidth(effectiveSidebarWidth + 16, maxSidebarWidth);
+                setSidebarWidth(next);
+                persistSidebarWidth(next);
+              }
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              setSidebarHidden(false);
+              setSidebarWidth(MIN_SIDEBAR_WIDTH);
+              persistSidebarHidden(false);
+              persistSidebarWidth(MIN_SIDEBAR_WIDTH);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              setSidebarHidden(false);
+              setSidebarWidth(maxSidebarWidth);
+              persistSidebarHidden(false);
+              persistSidebarWidth(maxSidebarWidth);
+            } else if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              if (sidebarHidden) {
+                const next = clampSidebarWidth(sidebarWidth, maxSidebarWidth);
+                setSidebarHidden(false);
+                setSidebarWidth(next);
+                persistSidebarHidden(false);
+                persistSidebarWidth(next);
+              } else {
+                const reset = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH, maxSidebarWidth);
+                setSidebarWidth(reset);
+                persistSidebarWidth(reset);
+              }
+            }
+          }}
+        />
 
         {menuOpen && <button type="button" className="sidebar-backdrop" aria-label={t("Tutup menu", "Close menu")} onClick={() => setMenuOpen(false)} />}
 
