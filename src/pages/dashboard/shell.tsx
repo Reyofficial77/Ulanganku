@@ -212,7 +212,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
   const nav = [
     { to: "/dashboard", label: t("Beranda", "Home"), icon: "home", match: (p: string) => p === "/dashboard" || p === "/dashboard/", badge: 0 },
     { to: "/dashboard/ulangan", label: t("Ulangan", "Exams"), icon: "file", match: (p: string) => p.startsWith("/dashboard/ulangan"), badge: 0 },
-    { to: "/template", label: t("Template soal", "Templates"), icon: "file", match: (p: string) => p === "/template" || p.startsWith("/template/"), badge: 0 },
+    { to: "/dashboard/template", label: t("Template soal", "Templates"), icon: "book", match: (p: string) => p === "/template" || p.startsWith("/template/") || p === "/dashboard/template" || p.startsWith("/dashboard/template/"), badge: 0 },
     { to: "/dashboard/hasil", label: t("Hasil & Analitik", "Results & Analytics"), icon: "chart", match: (p: string) => p.startsWith("/dashboard/hasil"), badge: 0 },
     { to: "/dashboard/chat", label: t("Chat", "Chat"), icon: "message", match: (p: string) => p.startsWith("/dashboard/chat"), badge: unreadChatCount },
     { to: "/dashboard/pro", label: t("Fitur PRO", "PRO Features"), icon: "sparkle", match: (p: string) => p.startsWith("/dashboard/pro"), badge: 0 },

@@ -644,10 +644,13 @@ const SCHEMA = [
          FOR EACH ROW EXECUTE FUNCTION enforce_school_plan_seat_limit();
      END IF;
    END $$`,
+  `ALTER TABLE templates ADD COLUMN IF NOT EXISTS curriculum TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE templates ADD COLUMN IF NOT EXISTS education_level TEXT NOT NULL DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS templates_taxonomy_idx ON templates (curriculum, education_level, grade_level, subject, status, visibility)`,
 ];
 
 // Naikkan angka ini setiap kali SCHEMA di atas berubah.
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 27;
 
 async function schemaIsCurrent(c: ReturnType<typeof neon>) {
   try {
@@ -671,40 +674,47 @@ async function schemaIsCurrent(c: ReturnType<typeof neon>) {
 
 async function migrate(c: ReturnType<typeof neon>) {
   for (const statement of SCHEMA) await c.query(statement, []);
-  // Seed semua template dalam satu statement agar cold-start migrasi tidak menjalankan puluhan request DB.
+  // Seed semua template secara bertahap (chunk 25 baris) agar migrasi 72+ template aman terhadap batas payload request.
   const seedRows = BUILTIN_TEMPLATES.map((item) => ({
-    name: item.name, slug: item.slug, description: item.description, subject: item.subject,
+    name: item.name, slug: item.slug, description: item.description,
+    curriculum: item.curriculum, education_level: item.educationLevel, subject: item.subject,
     grade_level: item.gradeLevel, category: item.category, question_config: item.questionConfig,
     question_count: item.questionCount, duration_min: item.durationMin, difficulty: item.difficulty,
     instructions: item.instructions, reusable_questions: item.reusableQuestions,
   }));
-  await c.query(
-    `INSERT INTO templates
-      (owner_id, name, slug, description, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
-     SELECT NULL, seed.name, seed.slug, seed.description, seed.subject, seed.grade_level, seed.category, seed.question_config,
-       seed.question_count, seed.duration_min, seed.difficulty, seed.instructions, seed.reusable_questions, 'public', 'published', true
-     FROM jsonb_to_recordset($1::jsonb) AS seed(
-       name text, slug text, description text, subject text, grade_level text, category text, question_config jsonb,
-       question_count integer, duration_min integer, difficulty text, instructions text, reusable_questions jsonb
-     )
-     ON CONFLICT (slug) DO UPDATE SET
-       name = EXCLUDED.name,
-       description = EXCLUDED.description,
-       subject = EXCLUDED.subject,
-       grade_level = EXCLUDED.grade_level,
-       category = EXCLUDED.category,
-       question_config = EXCLUDED.question_config,
-       question_count = EXCLUDED.question_count,
-       duration_min = EXCLUDED.duration_min,
-       difficulty = EXCLUDED.difficulty,
-       instructions = EXCLUDED.instructions,
-       reusable_questions = EXCLUDED.reusable_questions,
-       visibility = 'public',
-       status = 'published',
-       updated_at = now()
-     WHERE templates.is_builtin = true`,
-    [JSON.stringify(seedRows)],
-  );
+  const CHUNK_SIZE = 25;
+  for (let offset = 0; offset < seedRows.length; offset += CHUNK_SIZE) {
+    const chunk = seedRows.slice(offset, offset + CHUNK_SIZE);
+    await c.query(
+      `INSERT INTO templates
+        (owner_id, name, slug, description, curriculum, education_level, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
+       SELECT NULL, seed.name, seed.slug, seed.description, seed.curriculum, seed.education_level, seed.subject, seed.grade_level, seed.category, seed.question_config,
+         seed.question_count, seed.duration_min, seed.difficulty, seed.instructions, seed.reusable_questions, 'public', 'published', true
+       FROM jsonb_to_recordset($1::jsonb) AS seed(
+         name text, slug text, description text, curriculum text, education_level text, subject text, grade_level text, category text, question_config jsonb,
+         question_count integer, duration_min integer, difficulty text, instructions text, reusable_questions jsonb
+       )
+       ON CONFLICT (slug) DO UPDATE SET
+         name = EXCLUDED.name,
+         description = EXCLUDED.description,
+         curriculum = EXCLUDED.curriculum,
+         education_level = EXCLUDED.education_level,
+         subject = EXCLUDED.subject,
+         grade_level = EXCLUDED.grade_level,
+         category = EXCLUDED.category,
+         question_config = EXCLUDED.question_config,
+         question_count = EXCLUDED.question_count,
+         duration_min = EXCLUDED.duration_min,
+         difficulty = EXCLUDED.difficulty,
+         instructions = EXCLUDED.instructions,
+         reusable_questions = EXCLUDED.reusable_questions,
+         visibility = 'public',
+         status = 'published',
+         updated_at = now()
+       WHERE templates.is_builtin = true`,
+      [JSON.stringify(chunk)],
+    );
+  }
   await c.query("CREATE TABLE IF NOT EXISTS schema_meta (id INT PRIMARY KEY, version INT NOT NULL)", []);
   await c.query(
     "INSERT INTO schema_meta (id, version) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version",

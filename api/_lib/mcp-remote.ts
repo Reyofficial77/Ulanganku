@@ -534,6 +534,8 @@ export const REMOTE_TOOLS = [
       type: "object",
       properties: {
         query: { type: "string", maxLength: 100 },
+        curriculum: { type: "string", maxLength: 80 },
+        level: { type: "string", maxLength: 60 },
         subject: { type: "string", maxLength: 60 },
         grade: { type: "string", maxLength: 80 },
       },
@@ -1033,6 +1035,8 @@ async function callRemoteTool(name: string, args: Record<string, any>, user: Ses
   if (name === "list_templates") {
     const params = new URLSearchParams();
     if (typeof args.query === "string" && args.query) params.set("q", args.query);
+    if (typeof args.curriculum === "string" && args.curriculum) params.set("curriculum", args.curriculum);
+    if (typeof args.level === "string" && args.level) params.set("level", args.level);
     if (typeof args.subject === "string" && args.subject) params.set("subject", args.subject);
     if (typeof args.grade === "string" && args.grade) params.set("grade", args.grade);
     return listTemplates(params, user.id);

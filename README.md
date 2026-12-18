@@ -1,5 +1,9 @@
 <h1 align="center">Ulanganku</h1>
 
+<p align="center">
+  <strong>Bahasa Indonesia</strong> | <a href="./README.en.md">English</a> | <a href="./README.ms.md">Bahasa Melayu</a>
+</p>
+
 
 https://github.com/user-attachments/assets/dd4e811d-0a24-4752-a415-0de03c655c77
 
@@ -33,7 +37,7 @@ Namun dalam praktiknya, Google Form dirancang sebagai pembuat formulir dan surve
   - Mode **Preview** interaktif untuk menguji ulangan dari sudut pandang murid sebelum dipublikasikan, plus kustomisasi banner ulangan, warna aksen, nama, dan logo sekolah (PRO).
 - **Auto-save & pemulihan sesi**: jawaban murid tersimpan otomatis berkala; jika koneksi terputus atau tab tertutup, murid dapat melanjutkan sesi pada perangkat yang sama.
 - **Live monitoring & analitik**: pantau peserta yang sedang mengerjakan, terputus, atau selesai beserta distribusi nilai dan deteksi soal tersulit.
-- **Template, Bantuan AI, & MCP**: tersedia 24 template soal bawaan siap pakai, katalog template publik/pribadi, generator soal AI batch hingga 200 soal dengan distribusi kunci A/B/C/D seimbang, serta integrasi Remote & Local MCP agar AI Agent (ChatGPT, Claude, Cursor, Antigravity, Gemini CLI) dapat menyusun ulangan langsung ke dashboard guru.
+- **Template, Bantuan AI, & MCP**: tersedia 72 template soal bawaan siap pakai lintas 7 kurikulum (Kurikulum Merdeka, Kurikulum 2013, Cambridge International, IB, US Common Core & NGSS, UK National Curriculum, dan Singapore MOE), katalog template publik/pribadi dengan nama kreator, generator soal AI batch hingga 200 soal dengan distribusi kunci A/B/C/D seimbang, serta integrasi Remote & Local MCP agar AI Agent (ChatGPT, Claude, Cursor, Antigravity, Gemini CLI) dapat menyusun ulangan langsung ke dashboard guru.
 
 ---
 
@@ -100,7 +104,7 @@ Fitur tambahan di dashboard:
 | `/dashboard/pengaturan` | Tema, warna aksen, dan konfigurasi AI kustom (PRO) |
 | `/dashboard/pro`, `/unlockpro` | Pengaturan branding PRO & aktivasi akses PRO |
 | `/preview/:id` | Simulasi pengerjaan ulangan untuk guru |
-| `/template`, `/template/:slug` | Katalog template publik dan pengelolaan template guru |
+| `/template`, `/template/:slug`, `/dashboard/template` | Katalog template publik dan pengelolaan template guru |
 | `/{namaUlangan}` | Halaman pengerjaan ulangan untuk murid (tanpa login) |
 
 URL ulangan selalu memakai origin yang sedang dibuka (`window.location.origin`), sehingga otomatis mengikuti domain produksi atau preview yang aktif.

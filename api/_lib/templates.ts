@@ -17,13 +17,33 @@ function validateSlug(raw: unknown, fallbackName: string) {
   return slug;
 }
 
-function toTemplate(row: Record<string, any>, includeReusableQuestions = false) {
+function toSampleQuestions(rawQuestions: unknown, slug: string, isBuiltin: boolean) {
+  const source =
+    Array.isArray(rawQuestions) && rawQuestions.length
+      ? rawQuestions
+      : isBuiltin
+        ? getBuiltinTemplateQuestions(slug)
+        : [];
+  return source.slice(0, 10).map((item: any) => ({
+    format: TEMPLATE_FORMATS.has(item?.format as Format) ? (item.format as Format) : "multiple_choice",
+    text: String(item?.text ?? "").slice(0, 500),
+    story: String(item?.story ?? "").slice(0, 600),
+    optionsCount: Array.isArray(item?.options) ? item.options.length : 0,
+  }));
+}
+
+function toTemplate(row: Record<string, any>, includeReusableQuestions = false, includeSampleQuestions = false) {
+  const isBuiltin = Boolean(row.is_builtin);
   return {
     id: String(row.id),
     ownerId: row.owner_id ? String(row.owner_id) : null,
+    creatorName: isBuiltin ? "Tim Ulanganku" : row.owner_name ? String(row.owner_name) : null,
+    creatorPicture: isBuiltin ? null : row.owner_picture ? String(row.owner_picture) : null,
     name: String(row.name),
     slug: String(row.slug),
     description: String(row.description ?? ""),
+    curriculum: String(row.curriculum ?? ""),
+    educationLevel: String(row.education_level ?? ""),
     subject: String(row.subject),
     gradeLevel: String(row.grade_level ?? ""),
     category: String(row.category ?? "ulangan"),
@@ -33,40 +53,58 @@ function toTemplate(row: Record<string, any>, includeReusableQuestions = false) 
     difficulty: String(row.difficulty ?? "Menengah"),
     instructions: String(row.instructions ?? ""),
     reusableQuestions: includeReusableQuestions && Array.isArray(row.reusable_questions) ? row.reusable_questions : [],
+    ...(includeSampleQuestions ? { sampleQuestions: toSampleQuestions(row.reusable_questions, String(row.slug), isBuiltin) } : {}),
     visibility: String(row.visibility ?? "private") as "public" | "private",
     status: String(row.status ?? "draft") as "draft" | "published",
-    isBuiltin: Boolean(row.is_builtin),
+    isBuiltin,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
+async function getUserProfile(userId: string) {
+  const [userRow] = await q("SELECT name, picture FROM users WHERE id = $1 LIMIT 1", [userId]);
+  return {
+    owner_name: userRow?.name ?? null,
+    owner_picture: userRow?.picture ?? null,
+  };
+}
+
 export async function listTemplates(searchParams: URLSearchParams, userId: string | null) {
   const search = cleanText(searchParams.get("q"), 100);
+  const curriculum = cleanText(searchParams.get("curriculum"), 80);
+  const level = cleanText(searchParams.get("level"), 60);
   const subject = cleanText(searchParams.get("subject"), 60);
   const grade = cleanText(searchParams.get("grade"), 80);
   const rows = await q(
-    `SELECT * FROM templates
-      WHERE ((visibility = 'public' AND status = 'published') OR ($1::text IS NOT NULL AND owner_id = $1))
-        AND ($2 = '' OR name ILIKE '%' || $2 || '%' OR description ILIKE '%' || $2 || '%' OR subject ILIKE '%' || $2 || '%')
-        AND ($3 = '' OR subject = $3)
-        AND ($4 = '' OR grade_level = $4)
-      ORDER BY is_builtin DESC, updated_at DESC, name ASC
-      LIMIT 250`,
-    [userId, search, subject, grade],
+    `SELECT t.*, u.name AS owner_name, u.picture AS owner_picture
+       FROM templates t
+       LEFT JOIN users u ON u.id = t.owner_id
+      WHERE ((t.visibility = 'public' AND t.status = 'published') OR ($1::text IS NOT NULL AND t.owner_id = $1))
+        AND ($2 = '' OR t.name ILIKE '%' || $2 || '%' OR t.description ILIKE '%' || $2 || '%' OR t.subject ILIKE '%' || $2 || '%' OR t.curriculum ILIKE '%' || $2 || '%' OR t.education_level ILIKE '%' || $2 || '%' OR t.grade_level ILIKE '%' || $2 || '%' OR COALESCE(u.name, '') ILIKE '%' || $2 || '%')
+        AND ($3 = '' OR t.curriculum = $3)
+        AND ($4 = '' OR t.education_level = $4)
+        AND ($5 = '' OR t.subject = $5)
+        AND ($6 = '' OR t.grade_level = $6)
+      ORDER BY t.is_builtin DESC, t.updated_at DESC, t.name ASC
+      LIMIT 500`,
+    [userId, search, curriculum, level, subject, grade],
   );
   return { templates: rows.map((row: Record<string, any>) => toTemplate(row, Boolean(userId && row.owner_id && String(row.owner_id) === userId))) };
 }
 
 export async function getTemplateBySlug(slug: string, userId: string | null) {
   const [row] = await q(
-    `SELECT * FROM templates
-      WHERE slug = $1 AND ((visibility = 'public' AND status = 'published') OR ($2::text IS NOT NULL AND owner_id = $2))
+    `SELECT t.*, u.name AS owner_name, u.picture AS owner_picture
+       FROM templates t
+       LEFT JOIN users u ON u.id = t.owner_id
+      WHERE t.slug = $1 AND ((t.visibility = 'public' AND t.status = 'published') OR ($2::text IS NOT NULL AND t.owner_id = $2))
       LIMIT 1`,
     [slug, userId],
   );
   if (!row) throw new HttpError(404, "Template tidak ditemukan atau tidak bisa diakses.");
-  return { template: toTemplate(row, Boolean(userId && row.owner_id && String(row.owner_id) === userId)) };
+  const isOwner = Boolean(userId && row.owner_id && String(row.owner_id) === userId);
+  return { template: toTemplate(row, isOwner, true) };
 }
 
 function questionConfig(value: unknown) {
@@ -101,6 +139,8 @@ function validateData(body: Record<string, any>, current?: ReturnType<typeof toT
   return {
     name, slug,
     description: cleanText(body.description ?? current?.description, 1200),
+    curriculum: cleanText(body.curriculum ?? current?.curriculum, 80),
+    educationLevel: cleanText(body.educationLevel ?? current?.educationLevel, 60),
     subject,
     gradeLevel: cleanText(body.gradeLevel ?? current?.gradeLevel, 80),
     category: cleanText(body.category ?? current?.category, 60) || "ulangan",
@@ -125,11 +165,12 @@ export async function createTemplate(userId: string, body: Record<string, any>) 
   await assertOwnQuestionImages(data.reusableQuestions, userId);
   try {
     const [row] = await q(
-      `INSERT INTO templates (owner_id, name, slug, description, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13::jsonb,$14,$15,false) RETURNING *`,
-      [userId, data.name, data.slug, data.description, data.subject, data.gradeLevel, data.category, JSON.stringify(data.questionConfig), data.questionCount, data.durationMin, data.difficulty, data.instructions, JSON.stringify(data.reusableQuestions), data.visibility, data.status],
+      `INSERT INTO templates (owner_id, name, slug, description, curriculum, education_level, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15::jsonb,$16,$17,false) RETURNING *`,
+      [userId, data.name, data.slug, data.description, data.curriculum, data.educationLevel, data.subject, data.gradeLevel, data.category, JSON.stringify(data.questionConfig), data.questionCount, data.durationMin, data.difficulty, data.instructions, JSON.stringify(data.reusableQuestions), data.visibility, data.status],
     );
-    return { template: toTemplate(row, true) };
+    const profile = await getUserProfile(userId);
+    return { template: toTemplate({ ...row, ...profile }, true, true) };
   } catch (error) {
     if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) throw new HttpError(409, "Slug template sudah digunakan. Pilih slug lain.");
     throw error;
@@ -138,7 +179,13 @@ export async function createTemplate(userId: string, body: Record<string, any>) 
 
 async function ownTemplate(userId: string, id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Template tidak ditemukan.");
-  const [row] = await q("SELECT * FROM templates WHERE id = $1 AND owner_id = $2 AND is_builtin = false", [id, userId]);
+  const [row] = await q(
+    `SELECT t.*, u.name AS owner_name, u.picture AS owner_picture
+       FROM templates t
+       LEFT JOIN users u ON u.id = t.owner_id
+      WHERE t.id = $1 AND t.owner_id = $2 AND t.is_builtin = false`,
+    [id, userId],
+  );
   if (!row) throw new HttpError(404, "Template tidak ditemukan atau bukan milikmu.");
   return toTemplate(row, true);
 }
@@ -149,13 +196,14 @@ export async function updateTemplate(userId: string, id: string, body: Record<st
   await assertOwnQuestionImages(data.reusableQuestions, userId);
   try {
     const [row] = await q(
-      `UPDATE templates SET name=$1, slug=$2, description=$3, subject=$4, grade_level=$5, category=$6, question_config=$7::jsonb,
-        question_count=$8, duration_min=$9, difficulty=$10, instructions=$11, reusable_questions=$12::jsonb, visibility=$13, status=$14, updated_at=now()
-       WHERE id=$15 AND owner_id=$16 AND is_builtin=false RETURNING *`,
-      [data.name, data.slug, data.description, data.subject, data.gradeLevel, data.category, JSON.stringify(data.questionConfig), data.questionCount, data.durationMin, data.difficulty, data.instructions, JSON.stringify(data.reusableQuestions), data.visibility, data.status, id, userId],
+      `UPDATE templates SET name=$1, slug=$2, description=$3, curriculum=$4, education_level=$5, subject=$6, grade_level=$7, category=$8, question_config=$9::jsonb,
+        question_count=$10, duration_min=$11, difficulty=$12, instructions=$13, reusable_questions=$14::jsonb, visibility=$15, status=$16, updated_at=now()
+       WHERE id=$17 AND owner_id=$18 AND is_builtin=false RETURNING *`,
+      [data.name, data.slug, data.description, data.curriculum, data.educationLevel, data.subject, data.gradeLevel, data.category, JSON.stringify(data.questionConfig), data.questionCount, data.durationMin, data.difficulty, data.instructions, JSON.stringify(data.reusableQuestions), data.visibility, data.status, id, userId],
     );
     if (!row) throw new HttpError(404, "Template tidak ditemukan.");
-    return { template: toTemplate(row, true) };
+    const profile = await getUserProfile(userId);
+    return { template: toTemplate({ ...row, ...profile }, true, true) };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) throw new HttpError(409, "Slug template sudah digunakan. Pilih slug lain.");
@@ -219,11 +267,12 @@ export async function duplicateTemplate(userId: string, id: string) {
   const copiedQuestions = sourceTemplate.reusableQuestions.map((question: any) => ({ ...question, id: randomBytes(6).toString("hex") }));
   const questions = await cloneQuestionImages(copiedQuestions, userId, sourceTemplate.ownerId);
   const [row] = await q(
-    `INSERT INTO templates (owner_id, name, slug, description, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13::jsonb,'private','draft',false) RETURNING *`,
-    [userId, name, slug, sourceTemplate.description, sourceTemplate.subject, sourceTemplate.gradeLevel, sourceTemplate.category, JSON.stringify(sourceTemplate.questionConfig), sourceTemplate.questionCount, sourceTemplate.durationMin, sourceTemplate.difficulty, sourceTemplate.instructions, JSON.stringify(questions)],
+    `INSERT INTO templates (owner_id, name, slug, description, curriculum, education_level, subject, grade_level, category, question_config, question_count, duration_min, difficulty, instructions, reusable_questions, visibility, status, is_builtin)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15::jsonb,'private','draft',false) RETURNING *`,
+    [userId, name, slug, sourceTemplate.description, sourceTemplate.curriculum, sourceTemplate.educationLevel, sourceTemplate.subject, sourceTemplate.gradeLevel, sourceTemplate.category, JSON.stringify(sourceTemplate.questionConfig), sourceTemplate.questionCount, sourceTemplate.durationMin, sourceTemplate.difficulty, sourceTemplate.instructions, JSON.stringify(questions)],
   );
-  return { template: toTemplate(row, true) };
+  const profile = await getUserProfile(userId);
+  return { template: toTemplate({ ...row, ...profile }, true, true) };
 }
 
 function blankQuestion(format: string): Question {

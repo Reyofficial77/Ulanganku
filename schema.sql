@@ -123,6 +123,8 @@ CREATE TABLE IF NOT EXISTS templates (
     name TEXT NOT NULL,
     slug TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '',
+    curriculum TEXT NOT NULL DEFAULT '',
+    education_level TEXT NOT NULL DEFAULT '',
     subject TEXT NOT NULL,
     grade_level TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT 'ulangan',
@@ -415,4 +417,8 @@ BEGIN
   END IF;
 END $$;
 
--- API akan mengisi template bawaan (24 template) dan mengelola schema_meta otomatis.
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS curriculum TEXT NOT NULL DEFAULT '';
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS education_level TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS templates_taxonomy_idx ON templates (curriculum, education_level, grade_level, subject, status, visibility);
+
+-- API akan mengisi template bawaan (72 template) dan mengelola schema_meta otomatis.

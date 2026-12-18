@@ -397,25 +397,28 @@ export function TemplateCatalogSkeleton({ detail = false }: { detail?: boolean }
   const { t } = usePreferences();
   if (detail) {
     return (
-      <div role="status" aria-busy="true" aria-label={t("Memuat detail template...", "Loading template details...")}>
+      <div className="template-detail-layout" role="status" aria-busy="true" aria-label={t("Memuat detail template...", "Loading template details...")}>
         <SlowLoadingBanner />
-        <div className="template-detail-hero skeleton-stack" style={{ gap: 14 }}>
-          <Skeleton width={110} height={13} />
-          <Skeleton width="58%" height={32} />
-          <Skeleton width="80%" height={15} />
-          <div className="template-detail-stats">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="skeleton-stack" style={{ gap: 8 }}>
-                <Skeleton width={64} height={22} />
-                <Skeleton width={90} height={12} />
-              </div>
-            ))}
-          </div>
-          <div className="skeleton-row" style={{ gap: 8 }}>
-            <Skeleton width={140} height={40} radius={8} />
-            <Skeleton width={120} height={40} radius={8} />
+        <div className="template-detail-main">
+          <div className="panel skeleton-stack" style={{ gap: 14 }}>
+            <Skeleton width={160} height={14} />
+            <Skeleton width="66%" height={30} />
+            <Skeleton width={180} height={22} />
+            <Skeleton width="88%" height={14} />
+            <div className="skeleton-row" style={{ gap: 8 }}>
+              <Skeleton width={160} height={38} radius={8} />
+              <Skeleton width={110} height={38} radius={8} />
+            </div>
           </div>
         </div>
+        <aside className="template-detail-aside">
+          <div className="panel skeleton-stack" style={{ gap: 12 }}>
+            <Skeleton width="50%" height={18} />
+            <Skeleton width="100%" height={14} />
+            <Skeleton width="100%" height={14} />
+            <Skeleton width="100%" height={14} />
+          </div>
+        </aside>
       </div>
     );
   }
@@ -426,17 +429,17 @@ export function TemplateCatalogSkeleton({ detail = false }: { detail?: boolean }
         {Array.from({ length: 6 }).map((_, i) => (
           <div className="template-card" key={i}>
             <div className="template-card-main" style={{ cursor: "default" }}>
-              <Skeleton width={40} height={40} radius={8} />
-              <div className="skeleton-stack" style={{ gap: 8 }}>
-                <Skeleton width="42%" height={12} />
-                <Skeleton width="74%" height={16} />
-                <Skeleton width="92%" height={12} />
-                <Skeleton width="66%" height={12} />
+              <div className="skeleton-stack" style={{ gap: 10 }}>
+                <Skeleton width="54%" height={14} />
+                <Skeleton width="78%" height={18} />
+                <Skeleton width="94%" height={13} />
+                <Skeleton width="68%" height={13} />
+                <Skeleton width="40%" height={18} />
               </div>
               <Skeleton width={14} height={14} />
             </div>
             <div className="template-card-actions">
-              <Skeleton width={104} height={32} radius={8} />
+              <Skeleton width={96} height={32} radius={8} />
               <Skeleton width={88} height={32} radius={8} />
             </div>
           </div>

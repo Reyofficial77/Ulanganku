@@ -963,14 +963,18 @@ server.tool(
   "list_templates",
   "Cari dan lihat daftar template ulangan bawaan (publik) maupun template pribadi milik guru.",
   {
-    query: z.string().max(100).optional().describe("Kata kunci pencarian nama/deskripsi/mapel"),
+    query: z.string().max(100).optional().describe("Kata kunci pencarian nama/deskripsi/mapel/kreator"),
+    curriculum: z.string().max(80).optional().describe("Filter kurikulum (mis. Kurikulum Merdeka, Cambridge International)"),
+    level: z.string().max(60).optional().describe("Filter jenjang pendidikan (mis. SD / MI, SMP / MTs, SMA / MA, IGCSE)"),
     subject: z.string().max(60).optional().describe("Filter mata pelajaran"),
-    grade: z.string().max(80).optional().describe("Filter jenjang/kelas"),
+    grade: z.string().max(80).optional().describe("Filter kelas/stage"),
   },
-  async ({ query, subject, grade }) => {
+  async ({ query, curriculum, level, subject, grade }) => {
     try {
       const params = new URLSearchParams();
       if (query) params.set("q", query);
+      if (curriculum) params.set("curriculum", curriculum);
+      if (level) params.set("level", level);
       if (subject) params.set("subject", subject);
       if (grade) params.set("grade", grade);
       const qs = params.toString();

@@ -23,6 +23,7 @@ const ProSettings = lazy(() => import("./ProSettings"));
 const Results = lazy(() => import("./Results"));
 const Settings = lazy(() => import("./Settings"));
 const Chat = lazy(() => import("./Chat"));
+const TemplateCatalogView = lazy(() => import("../TemplateCatalog").then((mod) => ({ default: mod.TemplateCatalogView })));
 
 function DashboardPageFallback({ section, hasId }: { section?: string; hasId: boolean }) {
   const { t } = usePreferences();
@@ -39,6 +40,13 @@ function DashboardPageFallback({ section, hasId }: { section?: string; hasId: bo
   }
   if (section === "hasil") {
     return <div className="page-content">{hasId ? <ResultsSkeleton /> : <ExamListSkeleton />}</div>;
+  }
+  if (section === "template") {
+    return (
+      <div className="page-content">
+        <PageSkeleton label={t("Memuat template...", "Loading templates...")} />
+      </div>
+    );
   }
   if (section === "pro") {
     return (
@@ -83,6 +91,7 @@ export default function DashboardApp({ segments }: { segments: string[] }) {
   if (!section) page = <Home name={user.name} />;
   else if (section === "ulangan" && !extra) page = id ? <Editor key={id} id={id} /> : <ExamList mode="exams" />;
   else if (section === "hasil" && !extra) page = id ? <Results key={id} id={id} /> : <ExamList mode="results" />;
+  else if (section === "template" && !extra) page = <TemplateCatalogView slug={id} embedded />;
   else if (section === "chat" && !extra) page = <Chat conversationId={id} />;
   else if (section === "pro" && !id) page = <ProSettings />;
   else if (section === "pengaturan" && !id) page = <Settings />;

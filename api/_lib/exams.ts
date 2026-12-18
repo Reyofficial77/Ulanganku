@@ -146,7 +146,10 @@ export function sanitizeQuestions(input: unknown): Question[] {
         if (!correctIndices.length) throw new HttpError(400, `Soal ${n} harus memiliki setidaknya satu pilihan benar.`);
       }
     } else if (format === "true_false") {
-      options = [...TF_OPTIONS];
+      options =
+        Array.isArray(item.options) && item.options.length === 2 && item.options[0] === "True" && item.options[1] === "False"
+          ? ["True", "False"]
+          : [...TF_OPTIONS];
       correctIndex = Number(item.correctIndex);
       if (correctIndex !== 0 && correctIndex !== 1) throw new HttpError(400, `Kunci jawaban soal ${n} tidak valid.`);
     } else if (["short_answer", "fill_blank", "numeric"].includes(format)) {

@@ -155,10 +155,38 @@ export type PublicQuestion = {
   orderItems?: { index: number; text: string }[];
 };
 
+export type TemplateSampleQuestion = {
+  format: Format;
+  text: string;
+  story: string;
+  optionsCount: number;
+};
+
 export type Template = {
-  id: string; ownerId: string | null; name: string; slug: string; description: string; subject: string; gradeLevel: string; category: string;
-  questionConfig: { distribution?: Record<string, number>; questionTypes?: string[] }; questionCount: number; durationMin: number; difficulty: string; instructions: string;
-  reusableQuestions: Question[]; visibility: "public" | "private"; status: "draft" | "published"; isBuiltin: boolean; createdAt: string; updatedAt: string;
+  id: string;
+  ownerId: string | null;
+  creatorName: string | null;
+  creatorPicture: string | null;
+  name: string;
+  slug: string;
+  description: string;
+  curriculum: string;
+  educationLevel: string;
+  subject: string;
+  gradeLevel: string;
+  category: string;
+  questionConfig: { distribution?: Record<string, number>; questionTypes?: string[] };
+  questionCount: number;
+  durationMin: number;
+  difficulty: string;
+  instructions: string;
+  reusableQuestions: Question[];
+  sampleQuestions?: TemplateSampleQuestion[];
+  visibility: "public" | "private";
+  status: "draft" | "published";
+  isBuiltin: boolean;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type PublicExam = {

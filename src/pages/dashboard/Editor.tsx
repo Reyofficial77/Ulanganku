@@ -40,6 +40,8 @@ export default function Editor({ id }: { id: string }) {
   const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
   const [templateSaveName, setTemplateSaveName] = useState("");
   const [templateSaveSlug, setTemplateSaveSlug] = useState("");
+  const [templateSaveCurriculum, setTemplateSaveCurriculum] = useState("Kurikulum Merdeka");
+  const [templateSaveLevel, setTemplateSaveLevel] = useState("SMP / MTs");
   const [templateSaveSubject, setTemplateSaveSubject] = useState("Umum");
   const [templateSaveVisibility, setTemplateSaveVisibility] = useState<"public" | "private">("private");
   const [templateSaveBusy, setTemplateSaveBusy] = useState(false);
@@ -232,6 +234,8 @@ export default function Editor({ id }: { id: string }) {
           name: templateSaveName,
           slug: templateSaveSlug,
           description: `Dibuat dari ulangan ${exam.title || "tanpa judul"}. Soal dan kunci jawaban dapat digunakan ulang lalu diedit.`,
+          curriculum: templateSaveCurriculum,
+          educationLevel: templateSaveLevel,
           subject: templateSaveSubject,
           gradeLevel: exam.className,
           category: "Template ulangan",
@@ -313,7 +317,7 @@ export default function Editor({ id }: { id: string }) {
           className="btn btn-outline topbar-icon-btn"
           aria-label={t("Simpan sebagai template", "Save as template")}
           title={t("Simpan template", "Save template")}
-          onClick={() => { setTemplateSaveName(exam.title || "Template ulangan"); setTemplateSaveSlug(slugify(exam.title || "template-ulangan")); setTemplateSaveSubject("Umum"); setTemplateSaveVisibility("private"); setTemplateSaveError(null); setTemplateSaveOpen(true); }}
+          onClick={() => { setTemplateSaveName(exam.title || "Template ulangan"); setTemplateSaveSlug(slugify(exam.title || "template-ulangan")); setTemplateSaveCurriculum("Kurikulum Merdeka"); setTemplateSaveLevel("SMP / MTs"); setTemplateSaveSubject("Umum"); setTemplateSaveVisibility("private"); setTemplateSaveError(null); setTemplateSaveOpen(true); }}
         >
           <Icon name="copy" size={16} /> <span className="hide-sm">{t("Simpan template", "Save template")}</span>
         </button>
@@ -593,6 +597,37 @@ export default function Editor({ id }: { id: string }) {
           <form id="save-template-form" className="template-form" onSubmit={saveCurrentAsTemplate}>
             <label className="field"><span>{t("Nama template", "Template name")}</span><input required minLength={3} maxLength={100} value={templateSaveName} onChange={(event) => { setTemplateSaveName(event.target.value); if (!templateSaveSlug || templateSaveSlug === slugify(templateSaveName)) setTemplateSaveSlug(slugify(event.target.value)); }} /></label>
             <label className="field"><span>{t("Slug URL", "URL slug")}</span><input required minLength={3} maxLength={64} pattern="[a-z0-9]+(-[a-z0-9]+)*" value={templateSaveSlug} onChange={(event) => setTemplateSaveSlug(slugify(event.target.value))} /><small>{t("Alamat:", "URL:")} {window.location.origin}/template/{templateSaveSlug || "template-name"}</small></label>
+            <div className="template-form-grid">
+              <label className="field">
+                <span>{t("Kurikulum", "Curriculum")}</span>
+                <input list="editor-template-curriculum" maxLength={80} value={templateSaveCurriculum} onChange={(event) => setTemplateSaveCurriculum(event.target.value)} />
+                <datalist id="editor-template-curriculum">
+                  <option value="Kurikulum Merdeka" />
+                  <option value="Kurikulum 2013" />
+                  <option value="Cambridge International" />
+                  <option value="International Baccalaureate (IB)" />
+                  <option value="US Common Core & NGSS" />
+                  <option value="UK National Curriculum" />
+                  <option value="Singapore MOE" />
+                </datalist>
+              </label>
+              <label className="field">
+                <span>{t("Jenjang", "Education level")}</span>
+                <input list="editor-template-level" maxLength={60} value={templateSaveLevel} onChange={(event) => setTemplateSaveLevel(event.target.value)} />
+                <datalist id="editor-template-level">
+                  <option value="SD / MI" />
+                  <option value="SMP / MTs" />
+                  <option value="SMA / MA" />
+                  <option value="SMK / MAK" />
+                  <option value="Primary" />
+                  <option value="Lower Secondary" />
+                  <option value="Upper Secondary (IGCSE)" />
+                  <option value="Advanced (AS & A Level)" />
+                  <option value="IB MYP" />
+                  <option value="IB DP" />
+                </datalist>
+              </label>
+            </div>
             <label className="field"><span>{t("Mata pelajaran", "Subject")}</span><input required maxLength={60} value={templateSaveSubject} onChange={(event) => setTemplateSaveSubject(event.target.value)} /></label>
             <label className="field"><span>{t("Visibilitas template", "Template visibility")}</span><select value={templateSaveVisibility} onChange={(event) => setTemplateSaveVisibility(event.target.value as "public" | "private")}><option value="private">{t("Privat — hanya saya", "Private — only me")}</option><option value="public">{t("Publik — tampil setelah diterbitkan", "Public — shown after publishing")}</option></select></label>
             <div className="notice"><Icon name="file" size={15} /><span>{t(`${exam.questions.length} soal akan disimpan sebagai konten yang dapat digunakan ulang. Template dibuat sebagai draf sehingga belum masuk katalog publik.`, `${exam.questions.length} question(s) will be saved as reusable content. The template is created as a draft so it won't appear in the public catalog yet.`)}</span></div>
