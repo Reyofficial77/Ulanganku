@@ -50,7 +50,9 @@ type IconName =
   | "heart"
   | "heart-filled"
   | "message"
-  | "send";
+  | "send"
+  | "reply"
+  | "check-square";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -262,6 +264,18 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
       <>
         <path d="m22 2-7 20-4-9-9-4Z" />
         <path d="M22 2 11 13" />
+      </>
+    ),
+    reply: (
+      <>
+        <path d="M9 17 4 12l5-5" />
+        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+      </>
+    ),
+    "check-square": (
+      <>
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <path d="m8 12 2.8 2.8L16.5 9" />
       </>
     ),
   };

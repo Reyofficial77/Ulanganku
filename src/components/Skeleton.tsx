@@ -445,3 +445,224 @@ export function TemplateCatalogSkeleton({ detail = false }: { detail?: boolean }
     </div>
   );
 }
+
+export function ChatSkeleton({ label }: { label?: string }) {
+  const { t } = usePreferences();
+  return (
+    <div
+      className="chat-shell-wrap"
+      role="status"
+      aria-busy="true"
+      aria-label={label ?? t("Memuat percakapan...", "Loading conversations...")}
+    >
+      <div className="chat-layout">
+        <aside className="chat-list-pane">
+          <div className="chat-list-controls">
+            <div className="chat-list-actions-row">
+              <Skeleton width={40} height={40} radius={8} className="chat-mobile-nav-btn" />
+              <div className="chat-list-actions">
+                <Skeleton width="100%" height={34} radius={8} />
+                <Skeleton width="100%" height={34} radius={8} />
+              </div>
+            </div>
+            <Skeleton width="100%" height={36} radius={8} />
+            <div className="chat-filter-pills">
+              <Skeleton width={64} height={34} radius={99} />
+              <Skeleton width={96} height={34} radius={99} />
+              <Skeleton width={60} height={34} radius={99} />
+            </div>
+          </div>
+          <div className="chat-list-scroll">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div className="chat-thread-item" key={i} style={{ cursor: "default" }}>
+                <Skeleton width={40} height={40} radius={999} />
+                <div className="chat-thread-main">
+                  <div className="chat-thread-top">
+                    <Skeleton width={`${44 + (i % 3) * 14}%`} height={14} />
+                    <Skeleton width={34} height={11} />
+                  </div>
+                  <Skeleton width={`${58 + (i % 2) * 18}%`} height={12} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </aside>
+
+        <div className="chat-resize-handle" aria-hidden="true" />
+
+        <section className="chat-room-pane">
+          <header className="chat-room-header">
+            <Skeleton width={38} height={38} radius={999} />
+            <div className="skeleton-stack" style={{ flex: 1, gap: 6 }}>
+              <Skeleton width={160} height={15} />
+              <Skeleton width={110} height={12} />
+            </div>
+            <Skeleton width={34} height={34} radius={8} />
+          </header>
+          <div className="chat-messages-scroll" style={{ gap: 12 }}>
+            <SlowLoadingBanner label={label} />
+            <div style={{ display: "flex", justifyContent: "flex-start" }}>
+              <Skeleton width="46%" height={48} radius={8} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <Skeleton width="38%" height={42} radius={8} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-start" }}>
+              <Skeleton width="54%" height={64} radius={8} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <Skeleton width="44%" height={46} radius={8} />
+            </div>
+          </div>
+          <div className="chat-composer-wrap">
+            <div className="chat-composer-row">
+              <Skeleton width="100%" height={42} radius={22} />
+              <Skeleton width={42} height={42} radius={999} />
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export function ProSettingsSkeleton({ tab = "branding" }: { tab?: "branding" | "school" }) {
+  const { t } = usePreferences();
+  if (tab === "school") {
+    return (
+      <div className="settings-stack" role="status" aria-busy="true" aria-label={t("Memuat paket sekolah...", "Loading school plan...")}>
+        <SlowLoadingBanner />
+        <section className="panel skeleton-stack" style={{ gap: 16 }}>
+          <div className="skeleton-stack" style={{ gap: 8 }}>
+            <Skeleton width="46%" height={20} />
+            <Skeleton width="72%" height={13} />
+          </div>
+          <div className="school-tier-grid">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div className="school-tier-card" key={i}>
+                <Skeleton width="55%" height={15} />
+                <Skeleton width="40%" height={22} />
+                <Skeleton width="88%" height={12} />
+              </div>
+            ))}
+          </div>
+          <div className="skeleton-row" style={{ gap: 10 }}>
+            <Skeleton width={170} height={38} radius={8} />
+            <Skeleton width={150} height={38} radius={8} />
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pro-layout" role="status" aria-busy="true" aria-label={t("Memuat fitur PRO...", "Loading PRO features...")}>
+      <section className="panel skeleton-stack" style={{ gap: 16 }}>
+        <SlowLoadingBanner />
+        <div className="skeleton-stack" style={{ gap: 6 }}>
+          <Skeleton width={160} height={18} />
+          <Skeleton width="68%" height={13} />
+        </div>
+        <div className="skeleton-stack" style={{ gap: 8 }}>
+          <Skeleton width={110} height={13} />
+          <Skeleton width="100%" height={42} radius={8} />
+        </div>
+        <div className="skeleton-row" style={{ gap: 12 }}>
+          <Skeleton width={56} height={56} radius={10} />
+          <Skeleton width={120} height={34} radius={8} />
+        </div>
+        <div className="skeleton-row" style={{ gap: 8 }}>
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} width={28} height={28} radius={999} />
+          ))}
+        </div>
+        <Skeleton width={150} height={40} radius={8} />
+      </section>
+      <section className="panel skeleton-stack" style={{ gap: 14 }}>
+        <Skeleton width={120} height={18} />
+        <Skeleton width="100%" height={220} radius={12} />
+      </section>
+    </div>
+  );
+}
+
+export function SettingsSkeleton() {
+  const { t } = usePreferences();
+  return (
+    <div className="settings-stack" role="status" aria-busy="true" aria-label={t("Memuat pengaturan...", "Loading settings...")}>
+      <SlowLoadingBanner />
+      <section className="panel skeleton-stack" style={{ gap: 18 }}>
+        <div className="skeleton-row">
+          <div className="skeleton-stack" style={{ flex: 1, gap: 6 }}>
+            <Skeleton width={180} height={18} />
+            <Skeleton width="54%" height={13} />
+          </div>
+          <Skeleton width={82} height={32} radius={8} />
+        </div>
+        <div className="theme-options">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} width="100%" height={56} radius={8} />
+          ))}
+        </div>
+        <div className="skeleton-stack" style={{ gap: 10 }}>
+          <Skeleton width={100} height={13} />
+          <div className="skeleton-row" style={{ gap: 10 }}>
+            <Skeleton width={46} height={38} radius={8} />
+            <Skeleton width={110} height={38} radius={8} />
+          </div>
+          <div className="skeleton-row" style={{ gap: 8 }}>
+            {Array.from({ length: 7 }).map((_, i) => (
+              <Skeleton key={i} width={28} height={28} radius={999} />
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function CheckoutSkeleton() {
+  const { t } = usePreferences();
+  return (
+    <div className="checkout-grid" role="status" aria-busy="true" aria-label={t("Memuat checkout...", "Loading checkout...")}>
+      <div className="checkout-left">
+        <SlowLoadingBanner />
+        <div className="checkout-section">
+          <Skeleton width={120} height={18} />
+          <Skeleton width="100%" height={42} radius={10} />
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} width="100%" height={68} radius={12} />
+          ))}
+        </div>
+        <div className="checkout-section">
+          <Skeleton width={110} height={18} />
+          <div className="pay-method-grid">
+            <Skeleton width="100%" height={70} radius={12} />
+            <Skeleton width="100%" height={70} radius={12} />
+          </div>
+        </div>
+        <div className="checkout-section">
+          <Skeleton width={140} height={18} />
+          <Skeleton width="100%" height={58} radius={12} />
+          <Skeleton width="100%" height={58} radius={12} />
+        </div>
+      </div>
+      <aside className="checkout-right">
+        <div className="checkout-summary-card">
+          <Skeleton width="58%" height={24} />
+          <div className="skeleton-stack" style={{ gap: 10 }}>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} width={`${76 + (i % 2) * 14}%`} height={14} />
+            ))}
+          </div>
+          <div className="skeleton-stack" style={{ gap: 8, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+            <Skeleton width="100%" height={14} />
+            <Skeleton width="100%" height={14} />
+            <Skeleton width="100%" height={18} />
+          </div>
+          <Skeleton width="100%" height={46} radius={999} />
+        </div>
+      </aside>
+    </div>
+  );
+}

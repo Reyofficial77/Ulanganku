@@ -12,6 +12,7 @@ import {
   extractMcpBearerToken,
   getParticipantId,
   getSession,
+  requireCookieAuth,
   requireUser,
   revokeSessionFromRequest,
   setCookie,
@@ -21,9 +22,31 @@ import { buildAuthUrl, exchangeCode } from "./_lib/google.js";
 import { applyMcpCors, completeMcpOAuthCallback, handleMcpOAuth, handleRemoteMcp, handleWellKnown } from "./_lib/mcp-remote.js";
 import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiKey, geminiGenerateWithFallback, validateGeminiModel } from "./_lib/gemini.js";
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
-import { formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
+import { DOC_CONTEXT_TOTAL_LIMIT, formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
 import { listUserImages, saveUploadedImage } from "./_lib/images.js";
 import { assertOwnImageUrl, checkoutOrder, chooseMethod, claimTrial, createOrder, startExamGeneration, generateExamBatch, getBranding, getCheckoutInfo, getOrder, getProAiConfig, isProUser, loadActiveProAiConfig, requirePro, proStatus, saveBranding, saveProAiConfig, suggestTitle } from "./_lib/pro.js";
+import { addSchoolMembers, getSchoolPlanDashboard, removeSchoolMember, updateSchoolPlanSettings } from "./_lib/school-plan.js";
+import {
+  createGroupConversation,
+  createOrGetDirectConversation,
+  deleteMessage,
+  deleteMessagesBatch,
+  editMessage,
+  getMyChatKey,
+  listConversations,
+  listMessages,
+  lookupChatKeys,
+  markConversationRead,
+  markUserOffline,
+  recoverConversationRoomKey,
+  saveContactAlias,
+  saveMyChatKey,
+  sendMessage,
+  setTypingStatus,
+  syncMessaging,
+  updateGroupConversation,
+  uploadMemberKeys,
+} from "./_lib/messaging.js";
 import type { SessionUser } from "./_lib/session.js";
 import { createTemplate, deleteTemplate, duplicateTemplate, getTemplateBySlug, listTemplates, updateTemplate, useTemplate } from "./_lib/templates.js";
 import { sanitizeStoredStudentName, validateStudentName } from "./_lib/student-name.js";
@@ -168,7 +191,9 @@ async function handle(req: VercelRequest, res: VercelResponse) {
     const origin = getOrigin(req);
     const url = new URL(req.url ?? "/", origin);
     // vercel.json mengarahkan semua /api/* dan /.well-known/* ke fungsi ini dengan path asli di query "__p".
-    const forwarded = url.searchParams.get("__p");
+    const canUseForwardedPath = url.pathname === "/api/index" || url.pathname === "/api";
+    const forwardedValues = canUseForwardedPath ? url.searchParams.getAll("__p") : [];
+    const forwarded = forwardedValues.length > 0 ? forwardedValues[forwardedValues.length - 1] : null;
     url.searchParams.delete("__p");
     const rawPath = forwarded !== null ? `/api/${forwarded}` : url.pathname;
     let segs: string[];
@@ -273,13 +298,14 @@ async function chatCompletion(ctx: Ctx) {
   );
 
   if (!Array.isArray(ctx.body.messages)) throw new HttpError(400, "Format percakapan tidak valid.");
+  const session = await getSession(ctx.req).catch(() => null);
   const rawMessages: any[] = ctx.body.messages.slice(-10).filter((item: unknown) => item && typeof item === "object");
   let messages = rawMessages
     .map((item: any) => ({
       role: item.role === "assistant" ? "assistant" : item.role === "user" ? "user" : "invalid",
       content: typeof item.content === "string" ? item.content.trim().slice(0, 1800) : "",
       files: item.files,
-      docs: item.role === "user" ? sanitizePriorDocs(item.docs) : [],
+      docs: session && item.role === "user" ? sanitizePriorDocs(item.docs) : [],
     }));
 
   // Lampiran baru hanya diterima pada pesan pengguna terbaru dan hanya untuk pengguna yang login.
@@ -287,10 +313,8 @@ async function chatCompletion(ctx: Ctx) {
   messages.forEach((item, index) => { if (item.role === "user") lastUserIndex = index; });
   const newFiles = lastUserIndex >= 0 ? messages[lastUserIndex].files : undefined;
   const hasNewFiles = Array.isArray(newFiles) && newFiles.length > 0;
-  let attachmentSession: Awaited<ReturnType<typeof getSession>> = null;
-  if (hasNewFiles) {
-    attachmentSession = await getSession(ctx.req);
-    if (!attachmentSession) throw new HttpError(401, "Masuk ke akun Ulanganku untuk melampirkan file di chat.");
+  if (hasNewFiles && !session) {
+    throw new HttpError(401, "Masuk ke akun Ulanganku untuk melampirkan file di chat.");
   }
   if (lastUserIndex >= 0 && !messages[lastUserIndex].content && hasNewFiles) {
     messages[lastUserIndex] = { ...messages[lastUserIndex], content: "Tolong periksa lampiran ini." };
@@ -305,7 +329,6 @@ async function chatCompletion(ctx: Ctx) {
   const isDirectExamRequest = Boolean(
     latestUserMessage && DIRECT_EXAM_GENERATION.test(latestUserMessage.content) && !EXAM_HOW_TO.test(latestUserMessage.content),
   );
-  const session = attachmentSession ?? await getSession(ctx.req).catch(() => null);
   const proAiConfig = session ? await loadActiveProAiConfig(session.id) : null;
   const customTopicActive = Boolean(proAiConfig?.enabled);
   const hasAttachmentContext = hasNewFiles || messages.some((item) => item.docs.length > 0);
@@ -381,8 +404,22 @@ async function chatCompletion(ctx: Ctx) {
   // Jika model pilihan belum mendukung input gambar, gunakan model default yang mendukung vision.
   if (processed.images.length && !DOCUMENT_READER_MODELS.includes(chatModel)) chatModel = DOCUMENT_READER_MODELS[0];
   const lastUserForUpstream = messages.lastIndexOf(latestUserMessage);
+  let remainingDocBudget = DOC_CONTEXT_TOTAL_LIMIT;
   const geminiContents = messages.map((item, index) => {
-    const docsBlock = item.docs.length ? `${formatDocsForPrompt(item.docs)}\n\n` : "";
+    let docsBlock = "";
+    if (item.docs.length && remainingDocBudget > 0) {
+      const budgetedDocs: ChatDoc[] = [];
+      for (const doc of item.docs) {
+        if (remainingDocBudget <= 0) break;
+        const slice = doc.text.slice(0, remainingDocBudget);
+        if (!slice) continue;
+        remainingDocBudget -= slice.length;
+        budgetedDocs.push({ ...doc, text: slice });
+      }
+      if (budgetedDocs.length) {
+        docsBlock = `${formatDocsForPrompt(budgetedDocs)}\n\n`;
+      }
+    }
     const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
       { text: `${docsBlock}${item.content}` },
     ];
@@ -479,7 +516,7 @@ async function route(ctx: Ctx) {
      ON CONFLICT (id) DO UPDATE SET
        email = EXCLUDED.email,
        name = EXCLUDED.name,
-       picture = EXCLUDED.picture`,
+       picture = COALESCE(NULLIF(EXCLUDED.picture, ''), users.picture)`,
     [user.id, user.email, user.name || user.email.split("@")[0], user.picture],
   );
 
@@ -489,17 +526,74 @@ async function route(ctx: Ctx) {
   if (a === "images" && !b && method === "POST") return uploadImage(ctx, user.id);
 
   if (a === "templates") {
-    if (!b && method === "POST") return json(res, 201, await createTemplate(user.id, ctx.body));
-    if (b && !c && method === "PUT") return json(res, 200, await updateTemplate(user.id, b, ctx.body));
-    if (b && !c && method === "DELETE") return json(res, 200, await deleteTemplate(user.id, b));
-    if (b && c === "duplicate" && method === "POST") return json(res, 201, await duplicateTemplate(user.id, b));
+    if (!b && method === "POST") {
+      requireCookieAuth(user);
+      return json(res, 201, await createTemplate(user.id, ctx.body));
+    }
+    if (b && !c && method === "PUT") {
+      requireCookieAuth(user);
+      return json(res, 200, await updateTemplate(user.id, b, ctx.body));
+    }
+    if (b && !c && method === "DELETE") {
+      requireCookieAuth(user);
+      return json(res, 200, await deleteTemplate(user.id, b));
+    }
+    if (b && c === "duplicate" && method === "POST") {
+      requireCookieAuth(user);
+      return json(res, 201, await duplicateTemplate(user.id, b));
+    }
     if (b && c === "use" && method === "POST") return json(res, 201, await useTemplate(user.id, b));
   }
 
-  if (a === "dashboard" && !b && method === "GET") return dashboard(ctx, user.id);
-  if (a === "dashboard" && b === "activity" && !c && method === "DELETE") return clearDashboardActivity(ctx, user.id);
-  if (a === "dashboard" && b === "grade-ai" && !c && method === "POST") return gradeDashboardAi(ctx, user.id);
+  if (a === "mcp" && b === "tokens") {
+    requireCookieAuth(user);
+    if (!c && method === "GET") {
+      const rows = await q(
+        `SELECT id, label, created_at, last_used_at, expires_at
+           FROM mcp_tokens
+          WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+          ORDER BY created_at DESC
+          LIMIT 50`,
+        [user.id],
+      );
+      return json(res, 200, {
+        tokens: rows.map((r) => ({
+          id: String(r.id),
+          label: String(r.label ?? "AI Agent (MCP)"),
+          createdAt: String(r.created_at),
+          lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
+          expiresAt: String(r.expires_at),
+        })),
+      });
+    }
+    if (c && !d && method === "DELETE") {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c)) {
+        throw new HttpError(404, "Token MCP tidak ditemukan.");
+      }
+      const updated = await q(
+        "UPDATE mcp_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id",
+        [c.toLowerCase(), user.id],
+      );
+      if (!updated[0]) throw new HttpError(404, "Token MCP tidak ditemukan.");
+      return json(res, 200, { ok: true });
+    }
+  }
+
+  if (a === "dashboard") {
+    requireCookieAuth(user);
+    if (!b && method === "GET") return dashboard(ctx, user.id);
+    if (b === "activity" && !c && method === "DELETE") return clearDashboardActivity(ctx, user.id);
+    if (b === "grade-ai" && !c && method === "POST") return gradeDashboardAi(ctx, user.id);
+  }
   if (a === "pro") return proRoutes(ctx, user);
+  if (a === "school") {
+    requireCookieAuth(user);
+    return schoolRoutes(ctx, user);
+  }
+  if (a === "messaging") {
+    requireCookieAuth(user);
+    return messagingRoutes(ctx, user);
+  }
 
   if (a === "slug-check" && method === "GET") {
     const exclude = ctx.url.searchParams.get("exclude");
@@ -517,6 +611,7 @@ async function route(ctx: Ctx) {
       if (method === "GET") return json(res, 200, { exam: await loadExam(b, user.id) });
       if (method === "PUT") return updateExam(ctx, b, user.id);
       if (method === "DELETE") {
+        requireCookieAuth(user);
         await loadExam(b, user.id);
         await q("DELETE FROM exams WHERE id = $1 AND owner_id = $2", [b, user.id]);
         return json(res, 200, { ok: true });
@@ -528,9 +623,16 @@ async function route(ctx: Ctx) {
         await q("UPDATE exams SET status = 'closed', updated_at = now() WHERE id = $1 AND owner_id = $2", [b, user.id]);
         return json(res, 200, { exam: await loadExam(b, user.id) });
       }
-      if (c === "results" && method === "GET") return results(ctx, b, user.id);
-      if (c === "grade-ai" && method === "POST") return gradeExamAi(ctx, b, user.id);
+      if (c === "results" && method === "GET") {
+        requireCookieAuth(user);
+        return results(ctx, b, user.id);
+      }
+      if (c === "grade-ai" && method === "POST") {
+        requireCookieAuth(user);
+        return gradeExamAi(ctx, b, user.id);
+      }
       if (c === "comments") {
+        requireCookieAuth(user);
         await loadExam(b, user.id);
         const teacherActorId = `teacher:${user.id}`;
         if (method === "GET") {
@@ -551,6 +653,7 @@ async function route(ctx: Ctx) {
         }
       }
     } else if (c === "comments" && d) {
+      requireCookieAuth(user);
       await loadExam(b, user.id);
       const teacherActorId = `teacher:${user.id}`;
       if (segs[4] === "like" && method === "POST") {
@@ -562,6 +665,7 @@ async function route(ctx: Ctx) {
         return json(res, 200, { ok: true });
       }
     } else if (c === "submissions" && d) {
+      requireCookieAuth(user);
       if (segs[4] === "grade" && method === "PUT") return gradeEssays(ctx, b, d, user.id);
       if (segs[4] === "grade-ai" && method === "POST") return gradeSubmissionAi(ctx, b, d, user.id);
       if (segs[4] === "terminate" && method === "POST") return terminateSubmission(ctx, b, d, user.id);
@@ -577,6 +681,7 @@ async function route(ctx: Ctx) {
 
 async function proRoutes(ctx: Ctx, user: SessionUser) {
   if (ctx.segs[1] === "models" && ctx.method === "GET") {
+    requireCookieAuth(user);
     await requirePro(user.id);
     const catalog = await availableGeminiModels();
     return json(ctx.res, 200, { models: catalog.models, groups: catalog.groups, defaultModel: catalog.defaultModel || GEMINI_MODEL, source: catalog.source });
@@ -586,21 +691,32 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
   const [, b, c, d] = segs;
 
   if (b === "status" && method === "GET") return json(res, 200, await proStatus(user, req));
-  if (b === "trial" && method === "POST") {
-    await assertDistributedRateLimit(res, "pro-trial", user.id, 5);
-    return json(res, 200, await claimTrial(user, req));
-  }
   if (b === "branding" && method === "GET") return json(res, 200, await getBranding(user));
   if (b === "branding" && method === "PUT") return json(res, 200, await saveBranding(user, ctx.body));
   if (b === "ai-config" && method === "GET") return json(res, 200, await getProAiConfig(user));
   if (b === "ai-config" && method === "PUT") return json(res, 200, await saveProAiConfig(user, ctx.body));
+
+  requireCookieAuth(user);
+
+  if (b === "trial" && method === "POST") {
+    await assertDistributedRateLimit(res, "pro-trial", user.id, 5);
+    return json(res, 200, await claimTrial(user, req));
+  }
   if (b === "ai" && c === "exam" && d === "batch" && method === "POST") return json(res, 200, await generateExamBatch(user, ctx.body.jobId, ctx.body.batchSize));
   if (b === "ai" && c === "exam" && !d && method === "POST") return json(res, 200, await startExamGeneration(user, ctx.body.prompt, ctx.body.model, ctx.body.files));
   if (b === "ai" && c === "title" && method === "POST") return json(res, 200, await suggestTitle(user, ctx.body.texts));
   if (b === "checkout-info" && !c && method === "GET") return json(res, 200, await getCheckoutInfo(user));
   if (b === "orders" && c === "checkout" && !d && method === "POST") {
     await assertDistributedRateLimit(res, "pro-checkout", user.id, 10);
-    return json(res, 200, await checkoutOrder(user, ctx.body.plan, ctx.body.method));
+    return json(
+      res,
+      200,
+      await checkoutOrder(user, ctx.body.plan, ctx.body.method, {
+        schoolName: ctx.body.schoolName,
+        fullName: ctx.body.fullName,
+        phone: ctx.body.phone,
+      }),
+    );
   }
   if (b === "orders" && !c && method === "POST") {
     await assertDistributedRateLimit(res, "pro-order", user.id, 10);
@@ -608,9 +724,137 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
   }
   if (b === "orders" && c && !d && method === "GET") return json(res, 200, await getOrder(user, c));
   if (b === "orders" && c && d === "method" && method === "POST") {
-    return json(res, 200, await chooseMethod(user, c, ctx.body.method, ctx.body.plan));
+    await assertDistributedRateLimit(res, "pro-checkout-method", user.id, 10);
+    return json(
+      res,
+      200,
+      await chooseMethod(user, c, ctx.body.method, ctx.body.plan, {
+        schoolName: ctx.body.schoolName,
+        fullName: ctx.body.fullName,
+        phone: ctx.body.phone,
+      }),
+    );
   }
   throw new HttpError(404, "Endpoint tidak ditemukan.");
+}
+
+/* -------------------------- PRO Plan Sekolah --------------------------- */
+
+async function schoolRoutes(ctx: Ctx, user: SessionUser) {
+  const { segs, method, res } = ctx;
+  const [, b, c] = segs;
+
+  if (b === "plan" && !c) {
+    if (method === "GET") return json(res, 200, await getSchoolPlanDashboard(user));
+    if (method === "PUT") {
+      await assertDistributedRateLimit(res, "school-plan-update", user.id, 20);
+      return json(res, 200, await updateSchoolPlanSettings(user, ctx.body));
+    }
+  }
+  if (b === "members" && !c && method === "POST") {
+    await assertDistributedRateLimit(res, "school-members-add", user.id, 20);
+    return json(res, 200, await addSchoolMembers(user, ctx.body));
+  }
+  if (b === "members" && c && !segs[3] && method === "DELETE") {
+    await assertDistributedRateLimit(res, "school-members-remove", user.id, 30);
+    return json(res, 200, await removeSchoolMember(user, c));
+  }
+  throw new HttpError(404, "Endpoint sekolah tidak ditemukan.");
+}
+
+/* ----------------------- Chat & Grup E2EE ------------------------------ */
+
+async function messagingRoutes(ctx: Ctx, user: SessionUser) {
+  const { segs, method, res, url, body } = ctx;
+  const [, b, c, d, e] = segs;
+
+  if (b === "keys") {
+    if (c === "me" && !d) {
+      if (method === "GET") {
+        await assertDistributedRateLimit(res, "chat-keys-me-get", user.id, 40);
+        return json(res, 200, await getMyChatKey(user));
+      }
+      if (method === "PUT") {
+        await assertDistributedRateLimit(res, "chat-keys-me", user.id, 10);
+        return json(res, 200, await saveMyChatKey(user, body));
+      }
+    }
+    if (c === "lookup" && !d && method === "POST") {
+      return json(res, 200, await lookupChatKeys(res, user, body.emails));
+    }
+  }
+
+  if (b === "sync" && !c && method === "GET") {
+    await assertDistributedRateLimit(res, "chat-sync", user.id, 120);
+    return json(res, 200, await syncMessaging(user, url.searchParams));
+  }
+
+  if (b === "offline" && !c && method === "POST") {
+    await assertDistributedRateLimit(res, "chat-offline", user.id, 30);
+    return json(res, 200, await markUserOffline(user));
+  }
+
+  if (b === "contacts" && !c && (method === "PUT" || method === "PATCH")) {
+    await assertDistributedRateLimit(res, "chat-contact-alias", user.id, 30);
+    return json(res, 200, await saveContactAlias(user, body));
+  }
+
+  if (b === "conversations") {
+    if (!c && method === "GET") {
+      await assertDistributedRateLimit(res, "chat-convs-list", user.id, 40);
+      return json(res, 200, await listConversations(user));
+    }
+    if (c === "direct" && !d && method === "POST") {
+      await assertDistributedRateLimit(res, "chat-conv-direct", user.id, 20);
+      return json(res, 200, await createOrGetDirectConversation(user, body));
+    }
+    if (c === "group" && !d && method === "POST") {
+      await assertDistributedRateLimit(res, "chat-conv-group", user.id, 10);
+      return json(res, 201, await createGroupConversation(user, body));
+    }
+    if (c && !d && method === "PATCH") {
+      await assertDistributedRateLimit(res, "chat-conv-update", user.id, 30);
+      return json(res, 200, await updateGroupConversation(user, c, body));
+    }
+    if (c && d === "keys" && !e && method === "POST") {
+      await assertDistributedRateLimit(res, "chat-keys-upload", user.id, 30);
+      return json(res, 200, await uploadMemberKeys(user, c, body));
+    }
+    if (c && d === "keys" && e === "recover" && !segs[5] && method === "POST") {
+      await assertDistributedRateLimit(res, "chat-keys-recover", user.id, 15);
+      return json(res, 200, await recoverConversationRoomKey(user, c, body));
+    }
+    if (c && d === "read" && !e && method === "POST") {
+      await assertDistributedRateLimit(res, "chat-read", user.id, 90);
+      return json(res, 200, await markConversationRead(user, c, body));
+    }
+    if (c && d === "typing" && !e && method === "POST") {
+      await assertDistributedRateLimit(res, "chat-typing", user.id, 120);
+      return json(res, 200, await setTypingStatus(user, c, body));
+    }
+    if (c && d === "messages") {
+      if (!e && method === "GET") {
+        await assertDistributedRateLimit(res, "chat-msg-list", user.id, 80);
+        return json(res, 200, await listMessages(user, c, url.searchParams));
+      }
+      if (!e && method === "POST") {
+        return json(res, 201, await sendMessage(res, user, c, body));
+      }
+      if (e === "delete" && !segs[5] && method === "POST") {
+        await assertDistributedRateLimit(res, "chat-msg-delete", user.id, 30);
+        return json(res, 200, await deleteMessagesBatch(user, c, body));
+      }
+      if (e && !segs[5] && method === "PATCH") {
+        return json(res, 200, await editMessage(res, user, c, e, body));
+      }
+      if (e && !segs[5] && method === "DELETE") {
+        await assertDistributedRateLimit(res, "chat-msg-delete", user.id, 30);
+        return json(res, 200, await deleteMessage(user, c, e));
+      }
+    }
+  }
+
+  throw new HttpError(404, "Endpoint chat tidak ditemukan.");
 }
 
 /* ----------------------------- Autentikasi ----------------------------- */
@@ -645,7 +889,7 @@ async function authRoutes(ctx: Ctx) {
       const profile = await exchangeCode(code, redirectUri);
       await q(
         `INSERT INTO users (id, email, name, picture) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, picture = EXCLUDED.picture`,
+         ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, picture = COALESCE(NULLIF(EXCLUDED.picture, ''), users.picture)`,
         [profile.id, profile.email, profile.name, profile.picture],
       );
       if (appNonce && appNonce.startsWith("mcpoauth:")) {
@@ -1557,12 +1801,39 @@ function publicExam(row: Record<string, any>) {
 async function loadPublic(slug: string) {
   const rows = await q(
     `SELECT e.*,
-            (p.email IS NOT NULL) AS owner_pro,
-            b.accent AS brand_accent, b.school_name AS brand_name, b.logo_url AS brand_logo
+            (
+              p.email IS NOT NULL
+              OR sp_owner.id IS NOT NULL
+              OR sp_member.id IS NOT NULL
+            ) AS owner_pro,
+            COALESCE(
+              NULLIF(b.accent, ''),
+              CASE WHEN sp_member.inherit_branding = true THEN NULLIF(sb.accent, '') ELSE NULL END
+            ) AS brand_accent,
+            COALESCE(
+              NULLIF(b.school_name, ''),
+              CASE WHEN sp_member.inherit_branding = true THEN COALESCE(NULLIF(sb.school_name, ''), NULLIF(sp_member.school_name, '')) ELSE NULL END
+            ) AS brand_name,
+            COALESCE(
+              NULLIF(b.logo_url, ''),
+              CASE WHEN sp_member.inherit_branding = true THEN NULLIF(sb.logo_url, '') ELSE NULL END
+            ) AS brand_logo
        FROM exams e
        JOIN users u ON u.id = e.owner_id
        LEFT JOIN pro_access p ON p.email = lower(u.email) AND p.expires_on >= (now() AT TIME ZONE 'Asia/Jakarta')::date
+       LEFT JOIN school_plans sp_owner ON sp_owner.owner_email = lower(u.email) AND sp_owner.expires_on >= (now() AT TIME ZONE 'Asia/Jakarta')::date
+       LEFT JOIN LATERAL (
+         SELECT sp.id, sp.owner_user_id, sp.owner_email, sp.school_name, sp.inherit_branding
+           FROM school_plan_members spm
+           JOIN school_plans sp ON sp.id = spm.plan_id
+          WHERE spm.member_email = lower(u.email)
+            AND sp.expires_on >= (now() AT TIME ZONE 'Asia/Jakarta')::date
+          ORDER BY sp.expires_on DESC
+          LIMIT 1
+       ) sp_member ON true
        LEFT JOIN pro_branding b ON b.user_id = e.owner_id
+       LEFT JOIN users su ON lower(su.email) = sp_member.owner_email
+       LEFT JOIN pro_branding sb ON sb.user_id = COALESCE(sp_member.owner_user_id, su.id)
       WHERE e.slug = $1 AND e.published_at IS NOT NULL`,
     [slug],
   );

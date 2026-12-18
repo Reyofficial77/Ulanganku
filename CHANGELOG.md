@@ -1,3 +1,29 @@
+# Changelog Version 3.4
+
+## Pro Plan Sekolah, Chat & Grup Terenkripsi End-to-End (E2EE), dan Redesign Checkout
+
+### Pro Plan Sekolah & Berbagi Akses PRO
+- Menambahkan paket **Pro Plan Sekolah** dengan pilihan durasi **Bulanan (30 hari)** dan **Tahunan (365 hari)**:
+  - **School Pro Starter** (15 email): Rp 130.000/bulan · Rp 1.250.000/tahun
+  - **School Pro Medium** (35 email): Rp 275.000/bulan · Rp 2.575.000/tahun
+  - **School Pro Max** (70 email): Rp 450.000/bulan · Rp 4.250.000/tahun
+- Tab baru **Paket Sekolah & Anggota** di halaman **Fitur PRO** untuk menambahkan/mencabut akses email anggota secara massal (kuota langsung aktif begitu anggota login Google), mengatur nama sekolah, serta mewariskan branding sekolah (logo, nama sekolah, warna aksen) ke halaman ulangan guru anggota.
+
+### Chat & Grup Komunikasi Realtime E2EE
+- Menambahkan menu **Chat** di sidebar dashboard dengan badge jumlah pesan belum dibaca secara realtime (`BroadcastChannel` + delta sync adaptif). Tombol asisten AI mengambang disembunyikan saat berada di halaman Chat agar tidak menghalangi area kirim pesan.
+- Mendukung chat 1-on-1 antar email untuk semua pengguna yang login serta pembuatan **Grup Komunikasi** (dengan pilihan cepat anggota sekolah) khusus pemilik dan anggota Pro Plan Sekolah.
+- Enkripsi penuh di browser menggunakan Web Crypto API (**ECDH P-256**, **ECDSA P-256**, **AES-256-GCM + AAD**), penyimpanan kunci lokal IndexedDB, backup terenkripsi di server dengan **PIN/Passphrase Pemulihan** (`PBKDF2-SHA256` 310.000 iterasi) + generator kode acak, verifikasi **Safety Number**, distribusi kunci otomatis untuk anggota yang baru mengaktifkan E2EE, rotasi kunci grup otomatis saat anggota dikeluarkan, fitur balas & hapus pesan, serta tombol **Kunci Chat** untuk mengunci sesi perangkat.
+
+### Redesign Halaman Pembayaran (`/unlockpro`)
+- Tampilan baru 2 kolom yang mendukung mode terang dan gelap: pilihan paket **PRO Individu** maupun **Pro Plan Sekolah**, kartu metode pembayaran **DANA** dan **GoPay** berlogo SVG, serta panel ringkasan fitur unggulan dan total pembayaran di sisi kanan.
+- Formulir pembeli ringkas tanpa alamat penagihan — cukup mengisi **Nama lengkap**, **Nomor telepon** (plus **Nama sekolah** opsional untuk paket sekolah), dilengkapi validasi inline sebelum langsung mengarahkan ke WhatsApp admin.
+
+### Penguatan Keamanan, Skema Database & UI/UX
+- Migrasi skema database versi 22 (`school_plans`, `school_plan_members`, `user_chat_keys`, `chat_conversations`, `chat_participants`, `chat_member_keys`, `chat_messages`, serta kolom order pembeli).
+- Pengamanan backend & API: penguncian kuota kursi sekolah secara atomik di SQL (`FOR UPDATE`), validasi AAD pesan di sisi server, penutupan celah enumerasi email pada pencarian kunci publik, deteksi tanda tangan ECDSA tidak valid di UI, pembersihan kunci saat reset/logout, rate limiting endpoint mutasi, serta penyempurnaan aksesibilitas dan responsivitas mobile.
+
+---
+
 # Changelog Version 3.3
 
 ## Penilaian AI, Generator Lebih Tahan Gagal, dan Pilihan Model

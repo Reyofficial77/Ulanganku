@@ -51,8 +51,13 @@ export default async function logoutHandler(req: VercelRequest, res: VercelRespo
   }
 
   try {
-    const { revokeSessionFromRequest } = await import("../_lib/session.js");
+    const { getSession, revokeSessionFromRequest } = await import("../_lib/session.js");
+    const session = await getSession(req).catch(() => null);
     await revokeSessionFromRequest(req);
+    if (session?.id) {
+      const { q } = await import("../_lib/db.js");
+      await q("UPDATE users SET last_seen_at = NULL WHERE id = $1", [session.id]).catch(() => {});
+    }
   } catch {
     // Logout tetap harus menghapus cookie meskipun database/konfigurasi sedang bermasalah.
   }

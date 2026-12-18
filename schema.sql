@@ -246,5 +246,173 @@ CREATE TABLE IF NOT EXISTS exam_comment_likes (
     PRIMARY KEY (comment_id, liker_id)
 );
 CREATE INDEX IF NOT EXISTS exam_comment_likes_comment_idx ON exam_comment_likes (comment_id);
+CREATE INDEX IF NOT EXISTS users_email_lower_idx ON users (lower(email));
+
+ALTER TABLE pro_access ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'individual';
+ALTER TABLE pro_access ADD COLUMN IF NOT EXISTS max_seats INT NOT NULL DEFAULT 1;
+ALTER TABLE pro_access ADD COLUMN IF NOT EXISTS school_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'individual';
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS max_seats INT NOT NULL DEFAULT 1;
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS school_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS customer_phone TEXT NOT NULL DEFAULT '';
+
+-- PRO Plan Sekolah & pembagian kuota email
+CREATE TABLE IF NOT EXISTS school_plans (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    owner_email TEXT NOT NULL UNIQUE,
+    school_name TEXT NOT NULL DEFAULT '',
+    plan_code TEXT NOT NULL DEFAULT 'school_pro_starter_monthly',
+    max_seats INT NOT NULL DEFAULT 15,
+    inherit_branding BOOLEAN NOT NULL DEFAULT true,
+    expires_on DATE NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS school_plan_members (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    plan_id UUID NOT NULL REFERENCES school_plans(id) ON DELETE CASCADE,
+    member_email TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    added_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (plan_id, member_email)
+);
+CREATE INDEX IF NOT EXISTS school_plan_members_email_idx ON school_plan_members (member_email);
+CREATE INDEX IF NOT EXISTS school_plan_members_plan_idx ON school_plan_members (plan_id, created_at DESC);
+
+-- Chat & Grup Komunikasi E2EE
+CREATE TABLE IF NOT EXISTS user_chat_keys (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    email_lower TEXT NOT NULL UNIQUE,
+    public_key_jwk JSONB NOT NULL,
+    signing_public_key_jwk JSONB NOT NULL,
+    encrypted_private_bundle TEXT NOT NULL,
+    kdf_salt TEXT NOT NULL,
+    kdf_iv TEXT NOT NULL,
+    kdf_iterations INT NOT NULL DEFAULT 310000,
+    key_version INT NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS chat_conversations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    type TEXT NOT NULL CHECK (type IN ('direct', 'group')),
+    direct_key TEXT UNIQUE,
+    title TEXT NOT NULL DEFAULT '',
+    school_plan_id UUID REFERENCES school_plans(id) ON DELETE SET NULL,
+    created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    current_key_version INT NOT NULL DEFAULT 1,
+    last_message_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS chat_participants (
+    conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    email_lower TEXT NOT NULL,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    left_at TIMESTAMPTZ,
+    last_read_seq BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (conversation_id, email_lower)
+);
+CREATE INDEX IF NOT EXISTS chat_participants_email_idx ON chat_participants (email_lower, left_at);
+
+CREATE TABLE IF NOT EXISTS chat_member_keys (
+    conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    email_lower TEXT NOT NULL,
+    key_version INT NOT NULL,
+    wrapped_room_key TEXT NOT NULL,
+    iv TEXT NOT NULL,
+    ephemeral_public_key_jwk JSONB NOT NULL,
+    wrapped_by_email TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (conversation_id, email_lower, key_version)
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq BIGSERIAL UNIQUE NOT NULL,
+    conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    sender_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    sender_email TEXT NOT NULL,
+    key_version INT NOT NULL,
+    ciphertext TEXT NOT NULL,
+    iv TEXT NOT NULL,
+    aad TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    reply_to_id UUID REFERENCES chat_messages(id) ON DELETE SET NULL,
+    deleted_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_messages_conv_seq_idx ON chat_messages (conversation_id, seq DESC);
+CREATE INDEX IF NOT EXISTS chat_messages_seq_idx ON chat_messages (seq DESC);
+CREATE INDEX IF NOT EXISTS chat_conversations_last_msg_idx ON chat_conversations (last_message_at DESC NULLS LAST);
+
+CREATE TABLE IF NOT EXISTS chat_contacts (
+    owner_email TEXT NOT NULL,
+    contact_email TEXT NOT NULL,
+    alias TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner_email, contact_email)
+);
+CREATE INDEX IF NOT EXISTS chat_contacts_owner_idx ON chat_contacts (owner_email);
+
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+CREATE TABLE IF NOT EXISTS chat_hidden_messages (
+    email_lower TEXT NOT NULL,
+    conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    message_id UUID NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+    hidden_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (email_lower, message_id)
+);
+CREATE INDEX IF NOT EXISTS chat_hidden_messages_conv_idx ON chat_hidden_messages (email_lower, conversation_id);
+
+CREATE TABLE IF NOT EXISTS chat_deleted_events (
+    id BIGSERIAL PRIMARY KEY,
+    conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    message_id UUID NOT NULL,
+    deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_deleted_events_conv_idx ON chat_deleted_events (conversation_id, deleted_at DESC);
+
+ALTER TABLE chat_participants ADD COLUMN IF NOT EXISTS last_delivered_seq BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE chat_participants ADD COLUMN IF NOT EXISTS typing_until TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+
+CREATE OR REPLACE FUNCTION enforce_school_plan_seat_limit()
+RETURNS TRIGGER AS $$
+DECLARE
+  v_max_seats INT;
+  v_used_seats INT;
+BEGIN
+  SELECT max_seats INTO v_max_seats FROM school_plans WHERE id = NEW.plan_id FOR UPDATE;
+  IF v_max_seats IS NULL THEN
+    RAISE EXCEPTION 'Paket sekolah tidak ditemukan.';
+  END IF;
+  SELECT count(*)::int INTO v_used_seats FROM school_plan_members WHERE plan_id = NEW.plan_id;
+  IF v_used_seats >= v_max_seats THEN
+    RAISE EXCEPTION 'SCHOOL_SEAT_LIMIT_EXCEEDED';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger WHERE tgname = 'school_plan_members_seat_limit_trg'
+  ) THEN
+    CREATE TRIGGER school_plan_members_seat_limit_trg
+      BEFORE INSERT ON school_plan_members
+      FOR EACH ROW EXECUTE FUNCTION enforce_school_plan_seat_limit();
+  END IF;
+END $$;
 
 -- API akan mengisi template bawaan (24 template) dan mengelola schema_meta otomatis.

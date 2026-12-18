@@ -279,33 +279,32 @@ async function openAiRouterGenerateContent(
       }
       const normalized = detail.toLowerCase();
       if (response.status === 401 || response.status === 403) {
-        throw new HttpError(502, "API key AI Router tidak valid atau ditolak oleh 9Router/ngrok. Periksa AI_ROUTER_API_KEY dan host header ngrok.");
+        throw new HttpError(502, "Konfigurasi autentikasi layanan AI tidak valid.");
       }
       if (response.status === 404 || /model.*not found|does not exist/i.test(normalized)) {
-        throw new HttpError(502, `Model tidak ditemukan pada 9Router/Ollama: ${model}. Pastikan provider dan model sudah terdaftar di 9Router.`);
+        throw new HttpError(502, "Model AI yang dipilih saat ini tidak tersedia.");
       }
       if (response.status === 429 || /rate.?limit|quota/i.test(normalized)) {
-        throw new HttpError(502, "Batas permintaan AI Router tercapai. Coba lagi sebentar.");
+        throw new HttpError(502, "Batas permintaan layanan AI tercapai. Coba lagi sebentar.");
       }
-      const suffix = detail ? ` (${detail})` : "";
       throw new HttpError(
         response.status === 503 ? 503 : 502,
-        `9Router / Ollama menolak permintaan [${model}] (HTTP ${response.status})${suffix}. Pastikan 9Router dan Colab ngrok aktif.`,
+        "Layanan AI sementara menolak permintaan. Coba lagi sebentar.",
       );
     }
     const answer = readOpenAiRouterText(result);
     if (!answer) {
-      throw new HttpError(502, "9Router / Ollama tidak mengembalikan teks jawaban. Coba lagi.");
+      throw new HttpError(502, "Layanan AI tidak mengembalikan teks jawaban. Coba lagi.");
     }
     return answer;
   } catch (error) {
     if (error instanceof HttpError) throw error;
     if (controller.signal.aborted) {
-      throw new HttpError(504, `AI [${model}] memerlukan waktu terlalu lama. Pastikan model sudah warm-up di Colab lalu coba lagi.`);
+      throw new HttpError(504, "Permintaan ke layanan AI memerlukan waktu terlalu lama. Coba lagi.");
     }
     if (opts.suppressFinalErrorLog) console.warn("AI Router request failed (will fallback):", error);
     else console.error("AI Router request failed:", error);
-    throw new HttpError(502, "Tidak dapat menghubungi 9Router / Ollama Colab. Pastikan 9Router dan tunnel ngrok aktif.");
+    throw new HttpError(502, "Tidak dapat menghubungi layanan AI saat ini. Coba lagi nanti.");
   } finally {
     clearTimeout(timer);
   }
@@ -357,50 +356,50 @@ export async function geminiGenerateContent(
         }
         const normalized = detail.toLowerCase();
         if (response.status === 401 || /api key not valid|invalid api key|api_key_invalid|authentication failed/.test(normalized) || (response.status === 403 && /api key|authentication|permission/i.test(detail))) {
-          throw new HttpError(502, "Gemini API key tidak valid atau tidak memiliki izin. Periksa GEMINI_API_KEY dari Google AI Studio di Vercel.");
+          throw new HttpError(502, "Konfigurasi autentikasi layanan Gemini tidak valid.");
         }
         if (response.status === 404 || /model.*(not found|not supported|does not exist)/.test(normalized)) {
-          throw new HttpError(502, `Model Gemini tidak ditemukan atau tidak tersedia pada Gemini API: ${model}. Periksa konfigurasi model.`);
+          throw new HttpError(502, "Model Gemini yang diminta sedang tidak tersedia.");
         }
         if (response.status === 429 || /quota|rate.?limit|resource_exhausted/.test(normalized)) {
-          throw new HttpError(502, "Kuota atau batas permintaan Gemini API tercapai. Periksa penggunaan dan limit Google AI Studio.");
+          throw new HttpError(502, "Kuota atau batas permintaan layanan AI tercapai. Coba lagi nanti.");
         }
         if (willRetry) {
           await new Promise((resolve) => setTimeout(resolve, 450));
           continue;
         }
-        const suffix = detail ? ` (${detail})` : "";
         throw new HttpError(
           response.status === 503 ? 503 : 502,
-          `Google AI Studio menolak permintaan [${model}] (HTTP ${response.status})${suffix}. Periksa model, API key, dan konfigurasi Gemini.`,
+          "Layanan Gemini sementara menolak permintaan. Coba lagi sebentar.",
         );
       }
       const answer = readGeminiText(result);
       if (!answer) {
         const reason = result?.promptFeedback?.blockReason || result?.candidates?.[0]?.finishReason;
-        throw new HttpError(502, reason ? `Gemini tidak menghasilkan teks (status: ${String(reason)}). Ubah permintaan lalu coba lagi.` : "Gemini API tidak mengembalikan teks jawaban. Coba lagi.");
+        if (reason) console.warn("Gemini empty response:", { model, reason: String(reason) });
+        throw new HttpError(502, "Layanan AI tidak menghasilkan teks jawaban. Ubah permintaan lalu coba lagi.");
       }
       return answer;
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      if (controller.signal.aborted) throw new HttpError(504, `AI [${model}] memerlukan waktu terlalu lama. Coba lagi dengan permintaan atau lampiran yang lebih kecil.`);
+      if (controller.signal.aborted) throw new HttpError(504, "Permintaan AI memerlukan waktu terlalu lama. Coba lagi dengan permintaan atau lampiran yang lebih kecil.");
       if (suppressFinalErrorLog) console.warn("Gemini API request failed (will fallback):", error);
       else console.error("Gemini API request failed:", error);
-      throw new HttpError(502, "Tidak dapat menghubungi Google AI Studio. Periksa koneksi dan konfigurasi Gemini API.");
+      throw new HttpError(502, "Tidak dapat menghubungi layanan AI saat ini. Coba lagi nanti.");
     } finally {
       clearTimeout(timer);
     }
   }
-  throw new HttpError(503, `Google AI Studio menolak permintaan [${model}] (HTTP 503).`);
+  throw new HttpError(503, "Layanan AI sementara tidak tersedia. Coba lagi sebentar.");
 }
 
 function isFallbackEligibleError(error: unknown): boolean {
   if (!(error instanceof HttpError)) return false;
-  if (/API key tidak valid|tidak memiliki izin/i.test(error.message)) return false;
+  if (/autentikasi|API key tidak valid|tidak memiliki izin/i.test(error.message)) return false;
   return (
     error.status === 503 ||
     error.status === 504 ||
-    /tidak ditemukan|tidak tersedia|Kuota atau batas permintaan|HTTP 503|HTTP 500|HTTP 502|HTTP 429|tidak menghasilkan teks|tidak mengembalikan teks|Tidak dapat menghubungi Google AI Studio/i.test(error.message)
+    /tidak tersedia|Kuota atau batas permintaan|menolak permintaan|tidak menghasilkan teks|tidak mengembalikan teks|Tidak dapat menghubungi layanan AI/i.test(error.message)
   );
 }
 

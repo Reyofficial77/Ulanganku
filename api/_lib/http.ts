@@ -32,7 +32,12 @@ const VALID_HOST_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
 export function getOrigin(req: VercelRequest): string {
   const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
   const rawHost = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0].trim();
-  const host = VALID_HOST_RE.test(rawHost) ? rawHost : String(req.headers.host ?? "localhost").split(",")[0].trim();
+  const fallbackHost = String(req.headers.host ?? "").split(",")[0].trim();
+  const host = VALID_HOST_RE.test(rawHost)
+    ? rawHost
+    : VALID_HOST_RE.test(fallbackHost)
+      ? fallbackHost
+      : "localhost";
   const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
   const proto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : (isLocal ? "http" : "https");
   return `${proto}://${host}`;

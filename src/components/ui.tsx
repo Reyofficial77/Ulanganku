@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ExamStatus } from "../lib/api";
 import { getStatusLabel } from "../lib/format";
 import { usePreferences } from "../lib/preferences";
@@ -19,10 +19,11 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  icon?: "link" | "alert" | "trash" | "check" | "file" | "edit" | "image" | "help" | "settings" | "ban";
+  icon?: "link" | "alert" | "trash" | "check" | "file" | "edit" | "image" | "help" | "settings" | "ban" | "message" | "users" | "lock" | "shield";
   wide?: boolean;
   danger?: boolean;
 }) {
+  const { t } = usePreferences();
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descId = useId();
@@ -101,7 +102,7 @@ export function Modal({
               {description && <p id={descId}>{description}</p>}
             </div>
           </div>
-          <button type="button" className="icon-button" aria-label={usePreferences().t("Tutup", "Close")} onClick={onClose}>
+          <button type="button" className="icon-button" aria-label={t("Tutup", "Close")} onClick={onClose}>
             <Icon name="close" size={18} />
           </button>
         </div>
@@ -149,7 +150,7 @@ export function EmptyState({
   text,
   action,
 }: {
-  icon?: "file" | "users" | "chart" | "search";
+  icon?: "file" | "users" | "chart" | "search" | "message" | "lock";
   title: string;
   text: string;
   action?: ReactNode;
@@ -165,6 +166,12 @@ export function EmptyState({
 }
 
 export function Avatar({ name, picture, size = 36 }: { name: string; picture?: string | null; size?: number }) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [picture]);
+
   const label =
     name
       .split(/\s+/)
@@ -172,10 +179,21 @@ export function Avatar({ name, picture, size = 36 }: { name: string; picture?: s
       .slice(0, 2)
       .map((part) => part[0]?.toUpperCase())
       .join("") || "?";
-  return picture ? (
-    <img className="avatar-img" src={picture} alt="" width={size} height={size} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+  return picture && !imgError ? (
+    <img
+      className="avatar-img"
+      src={picture}
+      alt=""
+      width={size}
+      height={size}
+      style={{ width: size, height: size }}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setImgError(true)}
+    />
   ) : (
-    <span className="avatar-fallback" style={{ width: size, height: size, fontSize: size * 0.36 }}>
+    <span className="avatar-fallback" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.36 }}>
       {label}
     </span>
   );

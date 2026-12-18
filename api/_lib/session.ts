@@ -16,6 +16,7 @@ export type SessionUser = {
   email: string;
   name: string;
   picture: string | null;
+  authSource?: "cookie" | "mcp";
 };
 
 function secretKey() {
@@ -141,6 +142,7 @@ export async function getSession(req: VercelRequest): Promise<SessionUser | null
         email: String(rows[0].email ?? ""),
         name: String(rows[0].name ?? ""),
         picture: rows[0].picture ? String(rows[0].picture) : null,
+        authSource: "mcp",
       };
     } catch {
       return null;
@@ -164,6 +166,7 @@ export async function getSession(req: VercelRequest): Promise<SessionUser | null
       email: String(payload.email ?? ""),
       name: String(payload.name ?? ""),
       picture: payload.picture ? String(payload.picture) : null,
+      authSource: "cookie",
     };
   } catch {
     return null;
@@ -174,6 +177,12 @@ export async function requireUser(req: VercelRequest): Promise<SessionUser> {
   const user = await getSession(req);
   if (!user) throw new HttpError(401, "Silakan masuk terlebih dahulu.");
   return user;
+}
+
+export function requireCookieAuth(user: SessionUser): void {
+  if (user.authSource === "mcp") {
+    throw new HttpError(403, "Endpoint ini hanya tersedia melalui sesi browser (bukan token MCP).");
+  }
 }
 
 /** Tolak request mutasi dari origin lain (perlindungan CSRF tambahan). */
@@ -200,9 +209,15 @@ export function assertSameOrigin(req: VercelRequest) {
     .flatMap((value) => String(value ?? "").split(","))
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
+  const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
+  const expectedProto = forwardedProto === "http" || forwardedProto === "https" ? `${forwardedProto}:` : null;
   try {
-    const sourceHost = new URL(String(sourceHeader)).host.toLowerCase();
+    const parsedSource = new URL(String(sourceHeader));
+    const sourceHost = parsedSource.host.toLowerCase();
     if (!allowedHosts.includes(sourceHost)) throw new Error();
+    if (req.headers.origin && expectedProto && parsedSource.protocol !== expectedProto) {
+      throw new Error();
+    }
   } catch {
     throw new HttpError(403, "Origin tidak diizinkan.");
   }

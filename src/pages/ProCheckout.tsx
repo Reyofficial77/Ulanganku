@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Brand, Icon } from "../components/Icon";
-import { FormPanelSkeleton, PageSkeleton } from "../components/Skeleton";
+import { CheckoutSkeleton, PageSkeleton } from "../components/Skeleton";
 import { useAuth } from "../lib/auth";
 import { api, type ProCheckoutInfo, type ProOrder, type ProPlanCode, type ProPlanOption } from "../lib/api";
 import { formatDateShort, formatNumber } from "../lib/format";
@@ -13,28 +13,78 @@ type Method = "dana" | "gopay";
 const METHOD_LABEL: Record<Method, string> = { dana: "DANA", gopay: "GoPay" };
 
 const FALLBACK_PLANS: ProPlanOption[] = [
-  { code: "1_month", label: "Pro 1 Bulan", labelEn: "Pro 1 Month", priceIdr: 30_000, durationDays: 30, isLifetime: false },
-  { code: "3_months", label: "Pro 3 Bulan", labelEn: "Pro 3 Months", priceIdr: 50_000, durationDays: 90, isLifetime: false },
-  { code: "lifetime", label: "Pro Selamanya", labelEn: "Pro Lifetime", priceIdr: 100_000, durationDays: null, isLifetime: true },
+  { code: "1_month", label: "Pro 1 Bulan", labelEn: "Pro 1 Month", priceIdr: 30_000, durationDays: 30, isLifetime: false, tier: "individual", maxSeats: 1 },
+  { code: "3_months", label: "Pro 3 Bulan", labelEn: "Pro 3 Months", priceIdr: 50_000, durationDays: 90, isLifetime: false, tier: "individual", maxSeats: 1 },
+  { code: "lifetime", label: "Pro Selamanya", labelEn: "Pro Lifetime", priceIdr: 100_000, durationDays: null, isLifetime: true, tier: "individual", maxSeats: 1 },
+  { code: "school_pro_starter_monthly", label: "School Pro Starter (Bulanan)", labelEn: "School Pro Starter (Monthly)", priceIdr: 130_000, durationDays: 30, isLifetime: false, tier: "school", billingCycle: "monthly", maxSeats: 15 },
+  { code: "school_pro_starter_yearly", label: "School Pro Starter (Tahunan)", labelEn: "School Pro Starter (Yearly)", priceIdr: 1_250_000, durationDays: 365, isLifetime: false, tier: "school", billingCycle: "yearly", maxSeats: 15 },
+  { code: "school_pro_medium_monthly", label: "School Pro Medium (Bulanan)", labelEn: "School Pro Medium (Monthly)", priceIdr: 275_000, durationDays: 30, isLifetime: false, tier: "school", billingCycle: "monthly", maxSeats: 35 },
+  { code: "school_pro_medium_yearly", label: "School Pro Medium (Tahunan)", labelEn: "School Pro Medium (Yearly)", priceIdr: 2_575_000, durationDays: 365, isLifetime: false, tier: "school", billingCycle: "yearly", maxSeats: 35 },
+  { code: "school_pro_max_monthly", label: "School Pro Max (Bulanan)", labelEn: "School Pro Max (Monthly)", priceIdr: 450_000, durationDays: 30, isLifetime: false, tier: "school", billingCycle: "monthly", maxSeats: 70 },
+  { code: "school_pro_max_yearly", label: "School Pro Max (Tahunan)", labelEn: "School Pro Max (Yearly)", priceIdr: 4_250_000, durationDays: 365, isLifetime: false, tier: "school", billingCycle: "yearly", maxSeats: 70 },
 ];
+
+function DanaLogo() {
+  return (
+    <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" className="pay-logo">
+      <rect width="24" height="24" rx="6" fill="#118EEA" />
+      <path
+        d="M5.5 10.6c2.2-1.4 4.1-1.3 6.5-.2 2.4 1.1 4.3 1.2 6.5-.2v3.2c-2.2 1.4-4.1 1.3-6.5.2-2.4-1.1-4.3-1.2-6.5.2v-3.2Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
+function GopayLogo() {
+  return (
+    <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" className="pay-logo">
+      <rect width="24" height="24" rx="6" fill="#00AED6" />
+      <rect x="5" y="7" width="14" height="10" rx="3" fill="#FFFFFF" />
+      <rect x="13" y="10.2" width="6" height="3.6" rx="1.2" fill="#00AED6" />
+      <circle cx="15.2" cy="12" r="1" fill="#FFFFFF" />
+    </svg>
+  );
+}
 
 export default function ProCheckout() {
   const { t } = usePreferences();
-  useTitle(`${t("Upgrade PRO", "Upgrade to PRO")} - Ulanganku`, true);
+  useTitle(`${t("Konfigurasikan paket Anda", "Configure your plan")} - Ulanganku`, true);
   const { user, loading } = useAuth();
   const { pathname, search, params } = useLocation();
   // Kompatibilitas tautan lama: /unlockpro?=<checkoutSession>
   const legacyOrderId = (params.get("") || params.get("checkout") || "").trim();
+  const initialTier = (params.get("tier") || "").toLowerCase() === "school" ? "school" : "individual";
 
-  const [selectedPlan, setSelectedPlan] = useState<ProPlanCode | null>(null);
-  const [selectedMethod, setSelectedMethod] = useState<Method | null>(null);
+  const [tier, setTier] = useState<"individual" | "school">(initialTier);
+  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("monthly");
+  const [selectedPlan, setSelectedPlan] = useState<ProPlanCode>(
+    initialTier === "school" ? "school_pro_medium_monthly" : "lifetime",
+  );
+  const [selectedMethod, setSelectedMethod] = useState<Method>("dana");
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [schoolName, setSchoolName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState<{ orderCode: string; waUrl: string; planLabel: string; priceIdr: number; methodLabel: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ fullName?: string; phone?: string }>({});
+  const fullNameRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const [submitted, setSubmitted] = useState<{
+    orderCode: string;
+    waUrl: string;
+    planLabel: string;
+    priceIdr: number;
+    methodLabel: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!loading && !user) navigate(`/login?next=${encodeURIComponent(pathname + search)}`, { replace: true });
   }, [loading, user, pathname, search]);
+
+  useEffect(() => {
+    if (user?.name && !fullName) setFullName(user.name);
+  }, [user?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: checkoutInfo, error: infoError, loading: infoLoading } = useApi<ProCheckoutInfo>(
     user ? "/pro/checkout-info" : null,
@@ -47,16 +97,54 @@ export default function ProCheckout() {
 
   useEffect(() => {
     if (!legacyOrder) return;
-    if (legacyOrder.planCode && !selectedPlan) setSelectedPlan(legacyOrder.planCode);
-    if (legacyOrder.paymentMethod && !selectedMethod) {
+    if (legacyOrder.planCode) {
+      setSelectedPlan(legacyOrder.planCode);
+      if (legacyOrder.planCode.startsWith("school_")) {
+        setTier("school");
+        setBillingCycle(legacyOrder.planCode.endsWith("_yearly") ? "yearly" : "monthly");
+      } else {
+        setTier("individual");
+      }
+    }
+    if (legacyOrder.customerName && !fullName) setFullName(legacyOrder.customerName);
+    if (legacyOrder.customerPhone && !phone) setPhone(legacyOrder.customerPhone);
+    if (legacyOrder.schoolName && !schoolName) setSchoolName(legacyOrder.schoolName);
+    if (legacyOrder.paymentMethod) {
       const m = legacyOrder.paymentMethod.toLowerCase();
       if (m === "dana" || m === "gopay") setSelectedMethod(m);
     }
-  }, [legacyOrder, selectedPlan, selectedMethod]);
+  }, [legacyOrder]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const plans = checkoutInfo?.plans?.length ? checkoutInfo.plans : FALLBACK_PLANS;
-  const activePlan = plans.find((p) => p.code === selectedPlan) ?? null;
+  const allPlans = checkoutInfo?.plans?.length ? checkoutInfo.plans : FALLBACK_PLANS;
+  const visiblePlans = allPlans.filter((p) => {
+    const planTier = p.tier ?? (p.code.startsWith("school_") ? "school" : "individual");
+    if (tier === "individual") return planTier === "individual";
+    const cycle = p.billingCycle ?? (p.code.endsWith("_yearly") ? "yearly" : "monthly");
+    return planTier === "school" && cycle === billingCycle;
+  });
+  const activePlan = allPlans.find((p) => p.code === selectedPlan) ?? visiblePlans[0] ?? null;
   const adminWhatsappReady = checkoutInfo ? checkoutInfo.adminWhatsappReady : legacyOrder ? legacyOrder.adminWhatsappReady : true;
+  const isSchoolPlan = Boolean(activePlan && (activePlan.tier === "school" || activePlan.code.startsWith("school_")));
+
+  function switchTier(nextTier: "individual" | "school") {
+    setTier(nextTier);
+    setNotice(null);
+    if (nextTier === "individual") {
+      setSelectedPlan("lifetime");
+    } else {
+      setSelectedPlan(billingCycle === "yearly" ? "school_pro_medium_yearly" : "school_pro_medium_monthly");
+    }
+  }
+
+  function switchCycle(nextCycle: "monthly" | "yearly") {
+    setBillingCycle(nextCycle);
+    setNotice(null);
+    setSelectedPlan((prev) => {
+      if (prev.startsWith("school_pro_starter_")) return `school_pro_starter_${nextCycle}` as ProPlanCode;
+      if (prev.startsWith("school_pro_max_")) return `school_pro_max_${nextCycle}` as ProPlanCode;
+      return `school_pro_medium_${nextCycle}` as ProPlanCode;
+    });
+  }
 
   function planDisplayLabel(plan: ProPlanOption) {
     return t(plan.label, plan.labelEn);
@@ -64,37 +152,87 @@ export default function ProCheckout() {
 
   function planSubtitle(plan: ProPlanOption) {
     if (plan.code === "1_month") return t("Akses penuh fitur PRO selama 30 hari", "Full PRO access for 30 days");
-    if (plan.code === "3_months") return t("Akses penuh 90 hari · Hemat Rp 40.000", "Full 90-day access · Save Rp 40,000");
-    return t("Sekali bayar, akses PRO aktif selamanya", "One-time payment, lifetime PRO access");
+    if (plan.code === "3_months") return t("90 hari · Hemat Rp 40.000", "90 days · Save Rp 40,000");
+    if (plan.code === "lifetime") return t("Sekali bayar, aktif selamanya", "One-time payment, lifetime access");
+    const seats = plan.maxSeats ?? 15;
+    const days = plan.durationDays ?? 30;
+    return t(
+      `Hingga ${seats} email guru · Grup chat · ${days} hari`,
+      `Up to ${seats} teacher emails · Group chats · ${days} days`,
+    );
   }
 
   function planBadge(plan: ProPlanOption) {
     if (plan.code === "3_months") return t("Hemat", "Save");
     if (plan.code === "lifetime") return t("Terpopuler", "Most popular");
+    if (plan.code.startsWith("school_pro_medium")) return t("Populer", "Popular");
+    if (plan.code.endsWith("_yearly")) return t("Tahunan", "Yearly");
     return null;
   }
 
-  async function completePayment() {
+  function priceRowLabel(plan: ProPlanOption) {
+    if (plan.isLifetime) return t("Pembelian Selamanya", "Lifetime Purchase");
+    if (plan.durationDays === 365) return t("Langganan Tahunan", "Annual Subscription");
+    if (plan.durationDays === 90) return t("Langganan 3 Bulan", "3-Month Subscription");
+    return t("Langganan Bulanan", "Monthly Subscription");
+  }
+
+  async function completePayment(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!activePlan || !selectedMethod) return;
+    const trimmedName = fullName.trim().replace(/\s+/g, " ");
+    const trimmedPhone = phone.trim();
+    const digits = trimmedPhone.replace(/\D/g, "");
+    const nextErrors: { fullName?: string; phone?: string } = {};
+    if (trimmedName.length < 2) {
+      nextErrors.fullName = t("Masukkan nama lengkap minimal 2 karakter.", "Please enter at least 2 characters.");
+    }
+    if (!/^[+\d()\s-]+$/.test(trimmedPhone) || digits.length < 8 || digits.length > 16) {
+      nextErrors.phone = t("Masukkan nomor telepon/WhatsApp valid (8–16 digit).", "Please enter a valid phone number (8–16 digits).");
+    }
+    if (nextErrors.fullName || nextErrors.phone) {
+      setFieldErrors(nextErrors);
+      setNotice(null);
+      if (nextErrors.fullName) fullNameRef.current?.focus();
+      else phoneRef.current?.focus();
+      return;
+    }
+
     setSubmitting(true);
     setNotice(null);
+    setFieldErrors({});
     try {
       let waUrl = "";
       let orderCode = "";
       if (legacyOrderId && legacyOrder && (legacyOrder.status === "pending" || legacyOrder.status === "waiting_payment")) {
         const res = await api<{ waUrl: string }>(`/pro/orders/${encodeURIComponent(legacyOrderId)}/method`, {
           method: "POST",
-          body: { method: selectedMethod, plan: activePlan.code },
+          body: {
+            method: selectedMethod,
+            plan: activePlan.code,
+            fullName: trimmedName,
+            phone: trimmedPhone,
+            schoolName: isSchoolPlan ? schoolName.trim() : undefined,
+          },
         });
         waUrl = res.waUrl;
         orderCode = legacyOrderId.slice(0, 8).toUpperCase();
       } else {
         const res = await api<{ id: string; orderCode: string; waUrl: string }>("/pro/orders/checkout", {
           method: "POST",
-          body: { plan: activePlan.code, method: selectedMethod },
+          body: {
+            plan: activePlan.code,
+            method: selectedMethod,
+            fullName: trimmedName,
+            phone: trimmedPhone,
+            schoolName: isSchoolPlan ? schoolName.trim() : undefined,
+          },
         });
         waUrl = res.waUrl;
         orderCode = res.orderCode;
+      }
+      if (!waUrl.startsWith("https://wa.me/")) {
+        throw new Error(t("Tautan WhatsApp admin tidak valid.", "Invalid admin WhatsApp URL."));
       }
       setSubmitted({
         orderCode,
@@ -119,15 +257,74 @@ export default function ProCheckout() {
   const isLegacyCancelled = legacyOrder?.status === "cancelled";
   const pageLoading = infoLoading && !checkoutInfo && (!legacyOrderId || legacyLoading);
 
-  return (
-    <div className="auth-page">
-      <div className="auth-card pro-checkout-card">
-        <Link to="/" aria-label={t("Kembali ke beranda", "Back to home")}>
-          <Brand />
-        </Link>
-        <h1>{t("Upgrade ke PRO", "Upgrade to PRO")}</h1>
+  const highlights = activePlan
+    ? isSchoolPlan
+      ? [
+          {
+            icon: "users" as const,
+            text: t(
+              `Bagikan akses PRO ke hingga ${activePlan.maxSeats ?? 15} email guru`,
+              `Share PRO access with up to ${activePlan.maxSeats ?? 15} teacher emails`,
+            ),
+          },
+          {
+            icon: "message" as const,
+            text: t(
+              "Buat grup komunikasi guru di Chat Ulanganku",
+              "Create teacher communication groups in Ulanganku Chat",
+            ),
+          },
+          {
+            icon: "shield" as const,
+            text: t(
+              "Identitas, logo & warna sekolah otomatis untuk seluruh anggota",
+              "School logo, name & colors automatically shared with members",
+            ),
+          },
+          {
+            icon: "sparkle" as const,
+            text: t(
+              "Semua guru mendapat generator 200 soal AI & akses MCP",
+              "Every member gets the 200-question AI generator & MCP access",
+            ),
+          },
+        ]
+      : [
+          {
+            icon: "sparkle" as const,
+            text: t("Buat hingga 200 soal otomatis dari materi & lampiran AI", "Generate up to 200 exam questions from AI & attachments"),
+          },
+          {
+            icon: "image" as const,
+            text: t("Kustomisasi nama sekolah, logo, warna & banner ulangan", "Customize school name, logo, accent color & exam banner"),
+          },
+          {
+            icon: "bolt" as const,
+            text: t("Bebas pilih model Gemini & atur topik asisten AI", "Choose Gemini models & configure custom AI assistant topics"),
+          },
+          {
+            icon: "code" as const,
+            text: t("Koneksi penuh MCP AI Agent untuk ChatGPT, Claude & editor", "Full MCP AI Agent integration for ChatGPT, Claude & editors"),
+          },
+        ]
+    : [];
 
-        {pageLoading && <FormPanelSkeleton rows={3} />}
+  return (
+    <div className="checkout-page">
+      <div className="checkout-shell">
+        <header className="checkout-topbar">
+          <div className="checkout-topbar-left">
+            <Link to="/dashboard" className="checkout-back-btn" aria-label={t("Kembali ke dashboard", "Back to dashboard")}>
+              <Icon name="chevron" size={20} />
+            </Link>
+            <h1>{t("Konfigurasikan paket Anda", "Configure your plan")}</h1>
+          </div>
+          <Link to="/" className="checkout-brand-link" aria-label="Ulanganku">
+            <Brand size={24} />
+          </Link>
+        </header>
+
+        {pageLoading && <CheckoutSkeleton />}
 
         {!pageLoading && infoError && !checkoutInfo && (
           <div className="notice notice-danger" role="alert">
@@ -144,186 +341,375 @@ export default function ProCheckout() {
         )}
 
         {isLegacyDone && (
-          <>
+          <div className="panel checkout-state-panel">
             <div className="notice">
               <Icon name="check" size={16} />
               <span>{t(`Pembayaran sudah dikonfirmasi. Fitur PRO aktif untuk akun ${user.email}.`, `Payment confirmed. PRO features are active for ${user.email}.`)}</span>
             </div>
-            <Link to="/dashboard" className="btn btn-primary btn-block">{t("Buka dashboard", "Open dashboard")}</Link>
-          </>
+            <Link to="/dashboard" className="btn btn-primary">{t("Buka dashboard", "Open dashboard")}</Link>
+          </div>
         )}
 
         {isLegacyCancelled && (
-          <>
+          <div className="panel checkout-state-panel">
             <div className="notice notice-danger" role="alert">
               <Icon name="alert" size={16} />
-              <span>{t("Pesanan ini dibatalkan. Pilih paket di bawah untuk membuat pesanan baru.", "This order was cancelled. Select a package below to create a new order.")}</span>
+              <span>{t("Pesanan ini dibatalkan. Buat pesanan baru di bawah.", "This order was cancelled. Create a new order below.")}</span>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary btn-block"
-              onClick={() => navigate("/unlockpro", { replace: true })}
-            >
+            <button type="button" className="btn btn-primary" onClick={() => navigate("/unlockpro", { replace: true })}>
               {t("Buat pesanan baru", "Create new order")}
             </button>
-          </>
+          </div>
         )}
 
         {!pageLoading && !isLegacyDone && !isLegacyCancelled && (
-          <>
-            {checkoutInfo?.proActive && (
-              <div className="notice" role="status">
-                <Icon name="shield" size={16} />
-                <span>
-                  {checkoutInfo.isLifetime
-                    ? t(`Akun ${user.email} sudah memiliki akses PRO selamanya.`, `Account ${user.email} already has lifetime PRO access.`)
-                    : t(
-                        `PRO kamu sedang aktif sampai ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. Pembelian baru akan memperpanjang masa aktif setelah dikonfirmasi admin.`,
-                        `Your PRO is active until ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. A new order will extend your access once confirmed by admin.`,
-                      )}
-                </span>
-              </div>
-            )}
-
-            <p>
-              {t(
-                "Pilih paket PRO dan metode pembayaran. Pesanan akan tercatat otomatis di dashboard admin dan kamu akan diarahkan ke WhatsApp admin untuk menyelesaikan pembayaran.",
-                "Choose a PRO package and payment method. Your order is recorded in the admin dashboard and you will be directed to admin WhatsApp to complete payment.",
+          <form className="checkout-grid" onSubmit={completePayment} noValidate>
+            {/* Kolom Kiri: Pilihan Paket, Metode Pembayaran, Informasi Pembeli */}
+            <div className="checkout-left">
+              {checkoutInfo?.proActive && (
+                <div className="notice" role="status">
+                  <Icon name="shield" size={16} />
+                  <span>
+                    {checkoutInfo.isLifetime
+                      ? t(`Akun ${user.email} sudah memiliki akses PRO selamanya.`, `Account ${user.email} already has lifetime PRO access.`)
+                      : t(
+                          `PRO kamu sedang aktif sampai ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. Pembelian baru akan memperpanjang masa aktif setelah dikonfirmasi admin.`,
+                          `Your PRO is active until ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. A new order will extend access after admin confirmation.`,
+                        )}
+                  </span>
+                </div>
               )}
-            </p>
 
-            {/* Langkah 1: Pilih Paket */}
-            <div className="pro-checkout-section">
-              <div className="pro-step-label">
-                <span className="pro-step-num">1</span>
-                <span>{t("Pilih paket PRO", "Choose a PRO package")}</span>
-              </div>
-
-              <div className="pro-plans" role="radiogroup" aria-label={t("Pilihan paket PRO", "PRO package options")}>
-                {plans.map((plan) => {
-                  const selected = selectedPlan === plan.code;
-                  const badge = planBadge(plan);
-                  return (
-                    <button
-                      key={plan.code}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`pro-plan${selected ? " pro-plan-on" : ""}`}
-                      onClick={() => {
-                        setSelectedPlan(plan.code);
-                        setNotice(null);
-                      }}
-                      disabled={submitting}
-                    >
-                      <div className="pro-plan-top">
-                        <span className="pro-plan-title">{planDisplayLabel(plan)}</span>
-                        {badge && <span className="pro-plan-badge">{badge}</span>}
-                      </div>
-                      <div className="pro-plan-price">Rp {formatNumber(plan.priceIdr)}</div>
-                      <div className="pro-plan-meta">{planSubtitle(plan)}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Langkah 2: Pilih Metode Pembayaran (muncul setelah memilih paket) */}
-            {activePlan && (
-              <div className="pro-checkout-section">
-                <div className="pro-step-label">
-                  <span className="pro-step-num">2</span>
-                  <span>{t("Pilih metode pembayaran", "Choose payment method")}</span>
+              <section className="checkout-section">
+                <h2>{t("Pilih paket", "Choose plan")}</h2>
+                <div
+                  className="tabs pro-tier-tabs"
+                  role="tablist"
+                  aria-label={t("Kategori paket PRO", "PRO plan category")}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      switchTier(tier === "individual" ? "school" : "individual");
+                    }
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    tabIndex={tier === "individual" ? 0 : -1}
+                    aria-selected={tier === "individual"}
+                    className={tier === "individual" ? "tab tab-on" : "tab"}
+                    onClick={() => switchTier("individual")}
+                  >
+                    {t("PRO Individu", "Individual PRO")}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    tabIndex={tier === "school" ? 0 : -1}
+                    aria-selected={tier === "school"}
+                    className={tier === "school" ? "tab tab-on" : "tab"}
+                    onClick={() => switchTier("school")}
+                  >
+                    {t("Pro Plan Sekolah", "School Pro Plan")}
+                  </button>
                 </div>
 
-                <div className="pro-methods" role="radiogroup" aria-label={t("Metode pembayaran", "Payment method")}>
-                  {(["dana", "gopay"] as Method[]).map((method) => {
-                    const selected = selectedMethod === method;
+                {tier === "school" && (
+                  <div className="pro-cycle-row" role="group" aria-label={t("Durasi tagihan sekolah", "School billing cycle")}>
+                    <button
+                      type="button"
+                      aria-pressed={billingCycle === "monthly"}
+                      className={`pro-cycle-btn${billingCycle === "monthly" ? " pro-cycle-btn-on" : ""}`}
+                      onClick={() => switchCycle("monthly")}
+                    >
+                      {t("Bulanan (30 hari)", "Monthly (30 days)")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={billingCycle === "yearly"}
+                      className={`pro-cycle-btn${billingCycle === "yearly" ? " pro-cycle-btn-on" : ""}`}
+                      onClick={() => switchCycle("yearly")}
+                    >
+                      {t("Tahunan (365 hari)", "Yearly (365 days)")}
+                    </button>
+                  </div>
+                )}
+
+                <div className="checkout-plan-list" role="radiogroup" aria-label={t("Pilihan paket PRO", "PRO package options")}>
+                  {visiblePlans.map((plan) => {
+                    const selected = activePlan?.code === plan.code;
+                    const badge = planBadge(plan);
                     return (
                       <button
-                        key={method}
+                        key={plan.code}
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        className={`pro-method${selected ? " pro-method-on" : ""}`}
+                        className={`checkout-plan-item${selected ? " checkout-plan-item-on" : ""}`}
                         onClick={() => {
-                          setSelectedMethod(method);
+                          setSelectedPlan(plan.code);
                           setNotice(null);
                         }}
                         disabled={submitting}
                       >
-                        {METHOD_LABEL[method]}
+                        <div className="checkout-plan-main">
+                          <div className="checkout-plan-title-row">
+                            <strong>{planDisplayLabel(plan)}</strong>
+                            {badge && <span className="pro-plan-badge">{badge}</span>}
+                          </div>
+                          <span>{planSubtitle(plan)}</span>
+                        </div>
+                        <div className="checkout-plan-right-meta">
+                          <div className="checkout-plan-price">Rp {formatNumber(plan.priceIdr)}</div>
+                          {selected && (
+                            <span className="pay-check-dot" aria-hidden="true">
+                              <Icon name="check" size={11} />
+                            </span>
+                          )}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
+              </section>
 
-                <dl className="pro-summary">
-                  <div><dt>Email</dt><dd className="truncate">{user.email}</dd></div>
-                  <div><dt>{t("Paket", "Package")}</dt><dd>{planDisplayLabel(activePlan)}</dd></div>
-                  <div><dt>{t("Metode", "Method")}</dt><dd>{selectedMethod ? METHOD_LABEL[selectedMethod] : t("Belum dipilih", "Not selected")}</dd></div>
-                  <div><dt>Total</dt><dd>Rp {formatNumber(activePlan.priceIdr)}</dd></div>
-                </dl>
-
-                <button
-                  type="button"
-                  className="btn btn-primary btn-block pro-submit-btn"
-                  onClick={completePayment}
-                  disabled={!selectedMethod || submitting || !adminWhatsappReady}
-                >
-                  {submitting
-                    ? t("Mencatat pesanan & membuka WhatsApp...", "Recording order & opening WhatsApp...")
-                    : t("Selesaikan Pembayaran", "Complete Payment")}
-                </button>
-
-                <p className="pro-note">
-                  {t(
-                    "Setelah klik Selesaikan Pembayaran, pesananmu tercatat di sistem admin dan WhatsApp admin akan terbuka. Akses PRO diaktifkan oleh admin setelah pembayaran dikonfirmasi.",
-                    "After clicking Complete Payment, your order is recorded for the admin and admin WhatsApp will open. PRO access is activated by admin after payment confirmation.",
-                  )}
-                </p>
-              </div>
-            )}
-
-            {submitted && (
-              <div className="notice" role="status">
-                <Icon name="check" size={16} />
-                <div>
-                  <div>
-                    {t(
-                      `Pesanan ${submitted.orderCode} (${submitted.planLabel} · Rp ${formatNumber(submitted.priceIdr)} via ${submitted.methodLabel}) sudah dicatat. Jika WhatsApp belum terbuka otomatis, buka lewat tombol di bawah.`,
-                      `Order ${submitted.orderCode} (${submitted.planLabel} · Rp ${formatNumber(submitted.priceIdr)} via ${submitted.methodLabel}) has been recorded. If WhatsApp did not open automatically, use the button below.`,
-                    )}
-                  </div>
-                  <a
-                    href={submitted.waUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-outline btn-sm"
-                    style={{ marginTop: 8 }}
+              <section className="checkout-section">
+                <h2>{t("Bayar dengan", "Pay with")}</h2>
+                <div className="pay-method-grid" role="radiogroup" aria-label={t("Metode pembayaran", "Payment method")}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedMethod === "dana"}
+                    className={`pay-method-card${selectedMethod === "dana" ? " pay-method-card-on" : ""}`}
+                    onClick={() => {
+                      setSelectedMethod("dana");
+                      setNotice(null);
+                    }}
+                    disabled={submitting}
                   >
-                    <Icon name="external" size={14} /> {t("Buka WhatsApp Admin", "Open Admin WhatsApp")}
-                  </a>
+                    <DanaLogo />
+                    <span>DANA</span>
+                    {selectedMethod === "dana" && (
+                      <span className="pay-check-dot pay-check-corner" aria-hidden="true">
+                        <Icon name="check" size={11} />
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedMethod === "gopay"}
+                    className={`pay-method-card${selectedMethod === "gopay" ? " pay-method-card-on" : ""}`}
+                    onClick={() => {
+                      setSelectedMethod("gopay");
+                      setNotice(null);
+                    }}
+                    disabled={submitting}
+                  >
+                    <GopayLogo />
+                    <span>GoPay</span>
+                    {selectedMethod === "gopay" && (
+                      <span className="pay-check-dot pay-check-corner" aria-hidden="true">
+                        <Icon name="check" size={11} />
+                      </span>
+                    )}
+                  </button>
                 </div>
-              </div>
-            )}
 
-            {!adminWhatsappReady && (
-              <div className="notice notice-warn" role="status">
-                <Icon name="alert" size={16} />
-                <span>{t("Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.", "Admin WhatsApp number is not configured. Contact the Ulanganku administrator.")}</span>
+                <div className="pay-method-info">
+                  <Icon name="external" size={18} />
+                  <span>
+                    {t(
+                      `Setelah penyerahan, Anda akan diarahkan ke WhatsApp admin untuk menyelesaikan pembayaran ${METHOD_LABEL[selectedMethod]} dengan aman.`,
+                      `After submitting, you will be redirected to admin WhatsApp to complete your ${METHOD_LABEL[selectedMethod]} payment safely.`,
+                    )}
+                  </span>
+                </div>
+              </section>
+
+              <section className="checkout-section">
+                <h2>{t("Informasi pembeli", "Buyer information")}</h2>
+
+                <div className="checkout-field-group">
+                  <label className={`checkout-field-box${fieldErrors.fullName ? " checkout-field-box-error" : ""}`}>
+                    <span>{t("Nama lengkap", "Full name")}</span>
+                    <input
+                      ref={fullNameRef}
+                      type="text"
+                      required
+                      maxLength={100}
+                      autoComplete="name"
+                      aria-invalid={Boolean(fieldErrors.fullName)}
+                      aria-describedby={fieldErrors.fullName ? "checkout-err-name" : undefined}
+                      placeholder={t("Contoh: Budi Santoso", "Example: Budi Santoso")}
+                      value={fullName}
+                      onChange={(e) => {
+                        setFullName(e.target.value);
+                        if (fieldErrors.fullName) setFieldErrors((p) => ({ ...p, fullName: undefined }));
+                        if (notice) setNotice(null);
+                      }}
+                      disabled={submitting}
+                    />
+                  </label>
+                  {fieldErrors.fullName && (
+                    <small id="checkout-err-name" className="checkout-field-err-msg" role="alert">
+                      {fieldErrors.fullName}
+                    </small>
+                  )}
+                </div>
+
+                <div className="checkout-field-group">
+                  <label className={`checkout-field-box${fieldErrors.phone ? " checkout-field-box-error" : ""}`}>
+                    <span>{t("Nomor telepon", "Phone number")}</span>
+                    <input
+                      ref={phoneRef}
+                      type="tel"
+                      required
+                      maxLength={28}
+                      autoComplete="tel"
+                      aria-invalid={Boolean(fieldErrors.phone)}
+                      aria-describedby={fieldErrors.phone ? "checkout-err-phone" : undefined}
+                      placeholder="0812xxxxxxxx"
+                      value={phone}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: undefined }));
+                        if (notice) setNotice(null);
+                      }}
+                      disabled={submitting}
+                    />
+                  </label>
+                  {fieldErrors.phone && (
+                    <small id="checkout-err-phone" className="checkout-field-err-msg" role="alert">
+                      {fieldErrors.phone}
+                    </small>
+                  )}
+                </div>
+
+                {tier === "school" && (
+                  <label className="checkout-field-box">
+                    <span>{t("Nama sekolah (opsional)", "School name (optional)")}</span>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      placeholder={t("Contoh: SMAN 1 Nusantara", "Example: Springfield High School")}
+                      value={schoolName}
+                      onChange={(e) => setSchoolName(e.target.value)}
+                      disabled={submitting}
+                    />
+                  </label>
+                )}
+              </section>
+            </div>
+
+            {/* Kolom Kanan: Ringkasan Paket & Tombol Direct WhatsApp Admin */}
+            <aside className="checkout-right">
+              <div className="checkout-summary-card">
+                {activePlan && (
+                  <>
+                    <div className="checkout-summary-head">
+                      <h2>{planDisplayLabel(activePlan)}</h2>
+                      {isSchoolPlan && (
+                        <span className="badge badge-published">
+                          {activePlan.maxSeats ?? 15} email
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="checkout-features-block">
+                      <span className="checkout-features-title">{t("Fitur unggulan", "Featured benefits")}</span>
+                      <ul className="checkout-feature-list">
+                        {highlights.map((item) => (
+                          <li key={item.text}>
+                            <Icon name={item.icon} size={16} />
+                            <span>{item.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="checkout-totals">
+                      <div>
+                        <span>{priceRowLabel(activePlan)}</span>
+                        <span>Rp {formatNumber(activePlan.priceIdr)}</span>
+                      </div>
+                      <div>
+                        <span>{t("Akun Google", "Google account")}</span>
+                        <span className="truncate">{user.email}</span>
+                      </div>
+                      <div>
+                        <span>{t("Metode", "Method")}</span>
+                        <span>{METHOD_LABEL[selectedMethod]}</span>
+                      </div>
+                      <div className="checkout-total-due">
+                        <strong>{t("Jatuh tempo hari ini", "Due today")}</strong>
+                        <strong>Rp {formatNumber(activePlan.priceIdr)}</strong>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-block checkout-cta-pill"
+                      disabled={submitting || !adminWhatsappReady}
+                    >
+                      {submitting
+                        ? t("Mengarahkan ke WhatsApp Admin...", "Redirecting to Admin WhatsApp...")
+                        : activePlan.isLifetime
+                          ? t("Lanjutkan ke WhatsApp Admin", "Continue to Admin WhatsApp")
+                          : t("Berlangganan via WhatsApp", "Subscribe via WhatsApp")}
+                    </button>
+
+                    <p className="checkout-footnote">
+                      {t(
+                        "Pesanan akan tercatat otomatis dan Anda langsung diarahkan ke WhatsApp admin Ulanganku untuk konfirmasi pembayaran DANA / GoPay. Akses PRO diaktifkan setelah pembayaran diverifikasi.",
+                        "Your order is recorded automatically and you will be redirected to Ulanganku admin WhatsApp to confirm DANA / GoPay payment.",
+                      )}
+                    </p>
+                  </>
+                )}
+
+                {submitted && (
+                  <div className="notice" role="status" style={{ marginTop: 12 }}>
+                    <Icon name="check" size={16} />
+                    <div>
+                      <div>
+                        {t(
+                          `Pesanan ${submitted.orderCode} (${submitted.planLabel} · Rp ${formatNumber(submitted.priceIdr)} via ${submitted.methodLabel}) sudah dicatat. Jika WhatsApp belum terbuka otomatis, klik tombol di bawah.`,
+                          `Order ${submitted.orderCode} (${submitted.planLabel} · Rp ${formatNumber(submitted.priceIdr)} via ${submitted.methodLabel}) has been recorded.`,
+                        )}
+                      </div>
+                      <a
+                        href={submitted.waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-outline btn-sm"
+                        style={{ marginTop: 8 }}
+                      >
+                        <Icon name="external" size={14} /> {t("Buka WhatsApp Admin", "Open Admin WhatsApp")}
+                      </a>
+                    </div>
+                  </div>
+                )}
+
+                {!adminWhatsappReady && (
+                  <div className="notice notice-warn" role="status" style={{ marginTop: 12 }}>
+                    <Icon name="alert" size={16} />
+                    <span>{t("Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.", "Admin WhatsApp number is not configured.")}</span>
+                  </div>
+                )}
+
+                {notice && (
+                  <div className="notice notice-danger" role="alert" style={{ marginTop: 12 }}>
+                    <Icon name="alert" size={16} />
+                    <span>{notice}</span>
+                  </div>
+                )}
               </div>
-            )}
-            {notice && (
-              <div className="notice notice-danger" role="alert">
-                <Icon name="alert" size={16} />
-                <span>{notice}</span>
-              </div>
-            )}
-          </>
+            </aside>
+          </form>
         )}
-
-        <Link to="/dashboard" className="auth-back"><Icon name="arrow" size={14} /> {t("Kembali ke dashboard", "Back to dashboard")}</Link>
       </div>
     </div>
   );

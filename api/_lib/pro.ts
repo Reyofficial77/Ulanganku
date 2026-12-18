@@ -6,6 +6,7 @@ import { formatDocsForPrompt, processAttachments } from "./attachments.js";
 import { balanceAnswerPositions, sanitizeQuestions, type Question } from "./exams.js";
 import { HttpError, getIp } from "./http.js";
 import { checkDistributedRateLimit } from "./rate-limit.js";
+import { getInheritedSchoolBranding, resolveEffectivePro, syncSchoolPlanForOwner } from "./school-plan.js";
 import type { SessionUser } from "./session.js";
 
 /** Promo uji coba (hari). Hanya untuk email yang sudah terdaftar di tabel pro_access. */
@@ -16,7 +17,16 @@ const TODAY = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const METHODS: Record<string, string> = { dana: "DANA", gopay: "GoPay" };
 
-export type ProPlanCode = "1_month" | "3_months" | "lifetime";
+export type ProPlanCode =
+  | "1_month"
+  | "3_months"
+  | "lifetime"
+  | "school_pro_starter_monthly"
+  | "school_pro_starter_yearly"
+  | "school_pro_medium_monthly"
+  | "school_pro_medium_yearly"
+  | "school_pro_max_monthly"
+  | "school_pro_max_yearly";
 
 export type ProPlanDefinition = {
   code: ProPlanCode;
@@ -25,6 +35,9 @@ export type ProPlanDefinition = {
   priceIdr: number;
   durationDays: number | null;
   isLifetime: boolean;
+  tier: "individual" | "school";
+  billingCycle?: "monthly" | "yearly";
+  maxSeats: number;
 };
 
 export const PRO_PLANS: Record<ProPlanCode, ProPlanDefinition> = {
@@ -35,6 +48,8 @@ export const PRO_PLANS: Record<ProPlanCode, ProPlanDefinition> = {
     priceIdr: 30_000,
     durationDays: 30,
     isLifetime: false,
+    tier: "individual",
+    maxSeats: 1,
   },
   "3_months": {
     code: "3_months",
@@ -43,6 +58,8 @@ export const PRO_PLANS: Record<ProPlanCode, ProPlanDefinition> = {
     priceIdr: 50_000,
     durationDays: 90,
     isLifetime: false,
+    tier: "individual",
+    maxSeats: 1,
   },
   lifetime: {
     code: "lifetime",
@@ -51,6 +68,74 @@ export const PRO_PLANS: Record<ProPlanCode, ProPlanDefinition> = {
     priceIdr: 100_000,
     durationDays: null,
     isLifetime: true,
+    tier: "individual",
+    maxSeats: 1,
+  },
+  school_pro_starter_monthly: {
+    code: "school_pro_starter_monthly",
+    label: "School Pro Starter (Bulanan)",
+    labelEn: "School Pro Starter (Monthly)",
+    priceIdr: 130_000,
+    durationDays: 30,
+    isLifetime: false,
+    tier: "school",
+    billingCycle: "monthly",
+    maxSeats: 15,
+  },
+  school_pro_starter_yearly: {
+    code: "school_pro_starter_yearly",
+    label: "School Pro Starter (Tahunan)",
+    labelEn: "School Pro Starter (Yearly)",
+    priceIdr: 1_250_000,
+    durationDays: 365,
+    isLifetime: false,
+    tier: "school",
+    billingCycle: "yearly",
+    maxSeats: 15,
+  },
+  school_pro_medium_monthly: {
+    code: "school_pro_medium_monthly",
+    label: "School Pro Medium (Bulanan)",
+    labelEn: "School Pro Medium (Monthly)",
+    priceIdr: 275_000,
+    durationDays: 30,
+    isLifetime: false,
+    tier: "school",
+    billingCycle: "monthly",
+    maxSeats: 35,
+  },
+  school_pro_medium_yearly: {
+    code: "school_pro_medium_yearly",
+    label: "School Pro Medium (Tahunan)",
+    labelEn: "School Pro Medium (Yearly)",
+    priceIdr: 2_575_000,
+    durationDays: 365,
+    isLifetime: false,
+    tier: "school",
+    billingCycle: "yearly",
+    maxSeats: 35,
+  },
+  school_pro_max_monthly: {
+    code: "school_pro_max_monthly",
+    label: "School Pro Max (Bulanan)",
+    labelEn: "School Pro Max (Monthly)",
+    priceIdr: 450_000,
+    durationDays: 30,
+    isLifetime: false,
+    tier: "school",
+    billingCycle: "monthly",
+    maxSeats: 70,
+  },
+  school_pro_max_yearly: {
+    code: "school_pro_max_yearly",
+    label: "School Pro Max (Tahunan)",
+    labelEn: "School Pro Max (Yearly)",
+    priceIdr: 4_250_000,
+    durationDays: 365,
+    isLifetime: false,
+    tier: "school",
+    billingCycle: "yearly",
+    maxSeats: 70,
   },
 };
 
@@ -58,16 +143,18 @@ export const PRO_PLAN_LIST: ProPlanDefinition[] = [
   PRO_PLANS["1_month"],
   PRO_PLANS["3_months"],
   PRO_PLANS.lifetime,
+  PRO_PLANS.school_pro_starter_monthly,
+  PRO_PLANS.school_pro_starter_yearly,
+  PRO_PLANS.school_pro_medium_monthly,
+  PRO_PLANS.school_pro_medium_yearly,
+  PRO_PLANS.school_pro_max_monthly,
+  PRO_PLANS.school_pro_max_yearly,
 ];
 
 function resolvePlan(value: unknown): ProPlanDefinition | null {
   if (typeof value !== "string") return null;
   const key = value.trim().toLowerCase() as ProPlanCode;
   return PRO_PLANS[key] ?? null;
-}
-
-function isLifetimeExpiry(expiresOn: string | null): boolean {
-  return Boolean(expiresOn && expiresOn >= "2099-01-01");
 }
 
 /** Sidik jari perangkat dari IP, disalt dengan SESSION_SECRET. IP mentah tidak disimpan. */
@@ -87,6 +174,24 @@ function adminNumber(): string {
   return (process.env.ADMIN_WHATSAPP ?? "").replace(/\D/g, "");
 }
 
+function sanitizeCustomerName(input: unknown, fallback = ""): string {
+  const raw = typeof input === "string" ? input : fallback;
+  return raw.trim().replace(/\s+/g, " ").slice(0, 100);
+}
+
+function sanitizePhone(input: unknown, required = false): string {
+  if (typeof input !== "string" || !input.trim()) {
+    if (required) throw new HttpError(400, "Masukkan nomor telepon/WhatsApp yang valid.");
+    return "";
+  }
+  const cleaned = input.trim().replace(/\s+/g, " ").slice(0, 28);
+  const digits = cleaned.replace(/\D/g, "");
+  if (!/^[+\d()\s-]+$/.test(cleaned) || digits.length < 8 || digits.length > 16) {
+    throw new HttpError(400, "Masukkan nomor telepon/WhatsApp yang valid (8–16 digit).");
+  }
+  return cleaned;
+}
+
 function buildWhatsappUrl(
   number: string,
   user: SessionUser,
@@ -94,16 +199,26 @@ function buildWhatsappUrl(
   methodLabel: string,
   plan: ProPlanDefinition | null,
   fallbackPrice: number | null,
+  opts: { schoolName?: string; customerName?: string; customerPhone?: string } = {},
 ): string {
   const shortCode = orderId.slice(0, 8).toUpperCase();
   const price = plan ? plan.priceIdr : fallbackPrice;
+  const isSchool = plan?.tier === "school";
+  const buyerName = opts.customerName || user.name || "-";
+  const schoolName = opts.schoolName || "";
+  const phone = opts.customerPhone || "";
   const text = [
-    "Halo Admin Ulanganku, saya ingin upgrade ke PRO.",
+    isSchool
+      ? "Halo Admin Ulanganku, saya ingin berlangganan PRO Plan Sekolah."
+      : "Halo Admin Ulanganku, saya ingin upgrade ke PRO.",
     "",
     `Kode pesanan: ${shortCode} (${orderId})`,
-    `Nama: ${user.name || "-"}`,
+    `Nama lengkap: ${buyerName}`,
+    ...(phone ? [`Nomor telepon: ${phone}`] : []),
     `Email: ${user.email}`,
     ...(plan ? [`Paket: ${plan.label}`] : []),
+    ...(isSchool ? [`Kuota Email: ${plan.maxSeats} email`] : []),
+    ...(isSchool && schoolName ? [`Nama Sekolah: ${schoolName}`] : []),
     ...(price ? [`Total: Rp ${price.toLocaleString("id-ID")}`] : []),
     `Metode pembayaran: ${methodLabel}`,
     "",
@@ -117,18 +232,12 @@ function assertOrderId(id: string) {
 }
 
 export async function proStatus(user: SessionUser, req: VercelRequest) {
-  const email = user.email.toLowerCase();
-  const [access] = await q(
-    `SELECT to_char(expires_on, 'YYYY-MM-DD') AS expires_on, (expires_on - ${TODAY})::int AS days_left
-       FROM pro_access WHERE email = $1`,
-    [email],
-  );
-  const active = Boolean(access) && Number(access.days_left) >= 0;
-  const expiresOn = access ? (access.expires_on as string) : null;
+  await syncSchoolPlanForOwner(user);
+  const effective = await resolveEffectivePro(user.id, user.email);
 
   // Promo hanya ditawarkan ke akun yang sedang login, dan hanya sekali per akun dan per perangkat.
   let trialAvailable = false;
-  if (access && !active) {
+  if (effective.hasPersonalRecord && !effective.active) {
     const [used] = await q(
       `SELECT EXISTS(SELECT 1 FROM pro_trials WHERE user_id = $1) AS mine,
               EXISTS(SELECT 1 FROM pro_trials WHERE device_hash = $2) AS device`,
@@ -138,29 +247,29 @@ export async function proStatus(user: SessionUser, req: VercelRequest) {
   }
 
   return {
-    active,
-    expiresOn,
-    daysLeft: access ? Number(access.days_left) : null,
-    isLifetime: active && isLifetimeExpiry(expiresOn),
+    active: effective.active,
+    expiresOn: effective.expiresOn,
+    daysLeft: effective.daysLeft,
+    isLifetime: effective.isLifetime,
+    source: effective.source,
+    planTier: effective.planTier,
+    schoolPlan: effective.schoolPlan,
     trialAvailable,
     trialDays: TRIAL_DAYS,
   };
 }
 
 export async function getProSummary(user: SessionUser) {
-  const email = user.email.toLowerCase();
-  const [access] = await q(
-    `SELECT to_char(expires_on, 'YYYY-MM-DD') AS expires_on, (expires_on - ${TODAY})::int AS days_left
-       FROM pro_access WHERE email = $1`,
-    [email],
-  );
-  const active = Boolean(access) && Number(access.days_left) >= 0;
-  const expiresOn = access ? (access.expires_on as string) : null;
+  await syncSchoolPlanForOwner(user);
+  const effective = await resolveEffectivePro(user.id, user.email);
   return {
-    active,
-    expiresOn,
-    daysLeft: access ? Number(access.days_left) : null,
-    isLifetime: active && isLifetimeExpiry(expiresOn),
+    active: effective.active,
+    expiresOn: effective.expiresOn,
+    daysLeft: effective.daysLeft,
+    isLifetime: effective.isLifetime,
+    source: effective.source,
+    planTier: effective.planTier,
+    schoolPlan: effective.schoolPlan,
   };
 }
 
@@ -173,13 +282,18 @@ export async function getCheckoutInfo(user: SessionUser) {
     proActive: summary.active,
     expiresOn: summary.expiresOn,
     isLifetime: summary.isLifetime,
+    planTier: summary.planTier,
+    schoolPlan: summary.schoolPlan,
   };
 }
 
 export async function claimTrial(user: SessionUser, req: VercelRequest) {
   const email = user.email.toLowerCase();
-  const [registered] = await q("SELECT 1 AS ok FROM pro_access WHERE email = $1", [email]);
+  const [registered] = await q("SELECT plan_tier FROM pro_access WHERE email = $1", [email]);
   if (!registered) throw new HttpError(403, "Promo PRO belum tersedia untuk akun ini.");
+  if (registered.plan_tier === "school") {
+    throw new HttpError(403, "Promo uji coba PRO hanya tersedia untuk paket individu.");
+  }
 
   // ON CONFLICT menangani dua kasus sekaligus: akun sudah pernah ikut promo, atau perangkat sudah dipakai akun lain.
   const inserted = await q(
@@ -209,7 +323,12 @@ export async function createOrder(user: SessionUser) {
   return { id: row.id as string };
 }
 
-export async function checkoutOrder(user: SessionUser, planInput: unknown, methodInput: unknown) {
+export async function checkoutOrder(
+  user: SessionUser,
+  planInput: unknown,
+  methodInput: unknown,
+  opts: { schoolName?: unknown; fullName?: unknown; phone?: unknown } = {},
+) {
   const plan = resolvePlan(planInput);
   if (!plan) throw new HttpError(400, "Pilih paket PRO yang tersedia terlebih dahulu.");
   const methodKey = typeof methodInput === "string" ? methodInput.trim().toLowerCase() : "";
@@ -217,6 +336,17 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
   if (!methodLabel) throw new HttpError(400, "Metode pembayaran hanya DANA atau GoPay.");
   const number = adminNumber();
   if (!number) throw new HttpError(503, "Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.");
+
+  const customerName = sanitizeCustomerName(opts.fullName);
+  if (customerName.length < 2) {
+    throw new HttpError(400, "Masukkan nama lengkap Anda (minimal 2 karakter).");
+  }
+  const customerPhone = sanitizePhone(opts.phone, true);
+
+  const schoolName =
+    plan.tier === "school" && typeof opts.schoolName === "string"
+      ? opts.schoolName.trim().replace(/\s+/g, " ").slice(0, 60)
+      : "";
 
   const [existing] = await q(
     "SELECT id FROM pro_orders WHERE user_id = $1 AND status IN ('pending', 'waiting_payment') ORDER BY created_at DESC LIMIT 1",
@@ -232,9 +362,14 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
                 plan_label = $5,
                 price_idr = $6,
                 duration_days = $7,
+                plan_tier = $8,
+                max_seats = $9,
+                school_name = $10,
+                customer_name = $11,
+                customer_phone = $12,
                 updated_at = now()
-          WHERE id = $1 AND user_id = $8
-          RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at`,
+          WHERE id = $1 AND user_id = $13
+          RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone, created_at`,
         [
           existing.id,
           user.email.toLowerCase(),
@@ -243,13 +378,18 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
           plan.label,
           plan.priceIdr,
           plan.durationDays,
+          plan.tier,
+          plan.maxSeats,
+          schoolName,
+          customerName,
+          customerPhone,
           user.id,
         ],
       )
     : await q(
-        `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days)
-         VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7)
-         RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at`,
+        `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone)
+         VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone, created_at`,
         [
           user.id,
           user.email.toLowerCase(),
@@ -258,11 +398,20 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
           plan.label,
           plan.priceIdr,
           plan.durationDays,
+          plan.tier,
+          plan.maxSeats,
+          schoolName,
+          customerName,
+          customerPhone,
         ],
       );
 
   const id = row.id as string;
-  const waUrl = buildWhatsappUrl(number, user, id, methodLabel, plan, plan.priceIdr);
+  const waUrl = buildWhatsappUrl(number, user, id, methodLabel, plan, plan.priceIdr, {
+    schoolName,
+    customerName,
+    customerPhone,
+  });
   return {
     id,
     orderCode: id.slice(0, 8).toUpperCase(),
@@ -275,6 +424,11 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
       planLabel: (row.plan_label as string | null) ?? null,
       priceIdr: row.price_idr !== null && row.price_idr !== undefined ? Number(row.price_idr) : null,
       durationDays: row.duration_days !== null && row.duration_days !== undefined ? Number(row.duration_days) : null,
+      planTier: (row.plan_tier as "individual" | "school" | null) ?? "individual",
+      maxSeats: row.max_seats !== null && row.max_seats !== undefined ? Number(row.max_seats) : 1,
+      schoolName: (row.school_name as string | undefined) ?? "",
+      customerName: (row.customer_name as string | undefined) ?? "",
+      customerPhone: (row.customer_phone as string | undefined) ?? "",
       email: user.email,
       createdAt: row.created_at as string,
       adminWhatsappReady: true,
@@ -285,7 +439,7 @@ export async function checkoutOrder(user: SessionUser, planInput: unknown, metho
 export async function getOrder(user: SessionUser, id: string) {
   assertOrderId(id);
   const [row] = await q(
-    "SELECT id, status, payment_method, plan_code, plan_label, price_idr, duration_days, created_at FROM pro_orders WHERE id = $1 AND user_id = $2",
+    "SELECT id, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone, created_at FROM pro_orders WHERE id = $1 AND user_id = $2",
     [id, user.id],
   );
   if (!row) throw new HttpError(404, "Pesanan tidak ditemukan.");
@@ -298,6 +452,11 @@ export async function getOrder(user: SessionUser, id: string) {
       planCode: (row.plan_code as ProPlanCode | null) ?? null,
       planLabel: (row.plan_label as string | null) ?? null,
       durationDays: row.duration_days !== null && row.duration_days !== undefined ? Number(row.duration_days) : null,
+      planTier: (row.plan_tier as "individual" | "school" | null) ?? "individual",
+      maxSeats: row.max_seats !== null && row.max_seats !== undefined ? Number(row.max_seats) : 1,
+      schoolName: (row.school_name as string | undefined) ?? "",
+      customerName: (row.customer_name as string | undefined) ?? "",
+      customerPhone: (row.customer_phone as string | undefined) ?? "",
       email: user.email,
       createdAt: row.created_at as string,
       priceIdr: savedPrice ?? readPrice(),
@@ -306,7 +465,13 @@ export async function getOrder(user: SessionUser, id: string) {
   };
 }
 
-export async function chooseMethod(user: SessionUser, id: string, method: unknown, planInput?: unknown) {
+export async function chooseMethod(
+  user: SessionUser,
+  id: string,
+  method: unknown,
+  planInput?: unknown,
+  opts: { schoolName?: unknown; fullName?: unknown; phone?: unknown } = {},
+) {
   assertOrderId(id);
   const methodKey = typeof method === "string" ? method.trim().toLowerCase() : "";
   const label = METHODS[methodKey];
@@ -319,6 +484,14 @@ export async function chooseMethod(user: SessionUser, id: string, method: unknow
     throw new HttpError(400, "Paket PRO tidak valid.");
   }
 
+  const customerName = sanitizeCustomerName(opts.fullName);
+  if (opts.fullName !== undefined && customerName.length < 2) {
+    throw new HttpError(400, "Masukkan nama lengkap Anda (minimal 2 karakter).");
+  }
+  const customerPhone = opts.phone !== undefined ? sanitizePhone(opts.phone, true) : "";
+  const schoolName =
+    typeof opts.schoolName === "string" ? opts.schoolName.trim().replace(/\s+/g, " ").slice(0, 60) : "";
+
   const [row] = plan
     ? await q(
         `UPDATE pro_orders
@@ -327,37 +500,60 @@ export async function chooseMethod(user: SessionUser, id: string, method: unknow
                 plan_label = $5,
                 price_idr = $6,
                 duration_days = $7,
+                plan_tier = $8,
+                max_seats = $9,
+                school_name = CASE WHEN $10 <> '' THEN $10 ELSE school_name END,
+                customer_name = CASE WHEN $11 <> '' THEN $11 ELSE customer_name END,
+                customer_phone = CASE WHEN $12 <> '' THEN $12 ELSE customer_phone END,
                 status = 'waiting_payment',
                 updated_at = now()
           WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
-          RETURNING id, plan_code, price_idr`,
-        [id, user.id, label, plan.code, plan.label, plan.priceIdr, plan.durationDays],
+          RETURNING id, plan_code, price_idr, school_name, customer_name, customer_phone`,
+        [
+          id,
+          user.id,
+          label,
+          plan.code,
+          plan.label,
+          plan.priceIdr,
+          plan.durationDays,
+          plan.tier,
+          plan.maxSeats,
+          plan.tier === "school" ? schoolName : "",
+          customerName,
+          customerPhone,
+        ],
       )
     : await q(
-        `UPDATE pro_orders SET payment_method = $3, status = 'waiting_payment', updated_at = now()
+        `UPDATE pro_orders
+            SET payment_method = $3,
+                customer_name = CASE WHEN $4 <> '' THEN $4 ELSE customer_name END,
+                customer_phone = CASE WHEN $5 <> '' THEN $5 ELSE customer_phone END,
+                status = 'waiting_payment',
+                updated_at = now()
           WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
-          RETURNING id, plan_code, price_idr`,
-        [id, user.id, label],
+          RETURNING id, plan_code, price_idr, school_name, customer_name, customer_phone`,
+        [id, user.id, label, customerName, customerPhone],
       );
   if (!row) throw new HttpError(409, "Pesanan ini sudah tidak aktif. Buat pesanan baru dari dashboard.");
 
   const activePlan = plan ?? resolvePlan(row.plan_code);
   const fallbackPrice = row.price_idr !== null && row.price_idr !== undefined ? Number(row.price_idr) : readPrice();
-  return { waUrl: buildWhatsappUrl(number, user, id, label, activePlan, fallbackPrice) };
+  return {
+    waUrl: buildWhatsappUrl(number, user, id, label, activePlan, fallbackPrice, {
+      schoolName: String(row.school_name ?? ""),
+      customerName: String(row.customer_name ?? ""),
+      customerPhone: String(row.customer_phone ?? ""),
+    }),
+  };
 }
 
 /* ------------------------- Akses & validasi PRO ------------------------- */
 
-/** Apakah pemilik akun ini sedang punya akses PRO aktif (dicek langsung ke tabel whitelist). */
+/** Apakah pemilik akun ini sedang punya akses PRO aktif (pribadi atau melalui Pro Plan Sekolah). */
 export async function isProUser(userId: string): Promise<boolean> {
-  const [row] = await q(
-    `SELECT EXISTS(
-       SELECT 1 FROM users u JOIN pro_access p ON p.email = lower(u.email)
-        WHERE u.id = $1 AND p.expires_on >= ${TODAY}
-     ) AS pro`,
-    [userId],
-  );
-  return Boolean(row?.pro);
+  const effective = await resolveEffectivePro(userId);
+  return effective.active;
 }
 
 export async function requirePro(userId: string) {
@@ -388,13 +584,18 @@ function accentReadable(hex: string): boolean {
 /* ------------------------------ Branding ------------------------------ */
 
 export async function getBranding(user: SessionUser) {
+  const active = await isProUser(user.id);
   const [row] = await q("SELECT accent, school_name, logo_url FROM pro_branding WHERE user_id = $1", [user.id]);
+  const hasPersonal = Boolean(row && (row.accent || (row.school_name && String(row.school_name).trim()) || row.logo_url));
+  const inherited = !hasPersonal && active ? await getInheritedSchoolBranding(user) : null;
+
   return {
-    active: await isProUser(user.id),
+    active,
     branding: {
-      accent: (row?.accent as string | null) ?? null,
-      schoolName: (row?.school_name as string | undefined) ?? "",
-      logoUrl: (row?.logo_url as string | null) ?? null,
+      accent: (row?.accent as string | null) ?? inherited?.accent ?? null,
+      schoolName: (row?.school_name as string | undefined) || inherited?.schoolName || "",
+      logoUrl: (row?.logo_url as string | null) ?? inherited?.logoUrl ?? null,
+      inheritedFromSchool: Boolean(inherited),
     },
   };
 }

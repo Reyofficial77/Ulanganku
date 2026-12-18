@@ -56,8 +56,12 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
   const [helpOpen, setHelpOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const toastTimer = useRef<number>(0);
   const accountWrapRef = useRef<HTMLDivElement>(null);
+  const sidebarCloseRef = useRef<HTMLButtonElement>(null);
+  const menuReturnFocusRef = useRef<HTMLElement | null>(null);
+  const isChatRoute = pathname.startsWith("/dashboard/chat");
 
   useEffect(() => {
     setMenuOpen(false);
@@ -67,17 +71,26 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
 
   useEffect(() => {
     if (!menuOpen) return;
+    const isMobileViewport = window.matchMedia("(max-width: 960px)").matches;
+    if (isMobileViewport) {
+      menuReturnFocusRef.current = document.activeElement as HTMLElement | null;
+      window.requestAnimationFrame(() => sidebarCloseRef.current?.focus());
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setMenuOpen(false);
     };
     const prevOverflow = document.body.style.overflow;
-    if (window.matchMedia("(max-width: 960px)").matches) {
+    if (isMobileViewport) {
       document.body.style.overflow = "hidden";
     }
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener("keydown", onKeyDown);
+      if (isMobileViewport) {
+        menuReturnFocusRef.current?.focus?.();
+        menuReturnFocusRef.current = null;
+      }
     };
   }, [menuOpen]);
 
@@ -108,6 +121,77 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
     toastTimer.current = window.setTimeout(() => setToast(null), 3500);
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const loadUnread = async () => {
+      if (document.visibilityState !== "visible" && active) return;
+      try {
+        const res = await api<{ unreadTotal: number }>("/messaging/sync?summaryOnly=1");
+        if (active) setUnreadChatCount(Number(res.unreadTotal || 0));
+      } catch {
+        // Abaikan jika gagal sementara.
+      }
+    };
+
+    void loadUnread();
+    const timer = isChatRoute ? 0 : window.setInterval(() => void loadUnread(), 15_000);
+
+    const onUnreadEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ unreadTotal?: number }>).detail;
+      if (typeof detail?.unreadTotal === "number") {
+        setUnreadChatCount(detail.unreadTotal);
+      } else {
+        void loadUnread();
+      }
+    };
+    window.addEventListener("ulanganku:chat-unread", onUnreadEvent);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel("ulanganku:chat-sync");
+        channel.onmessage = (msg) => {
+          if (typeof msg.data?.unreadTotal === "number") {
+            setUnreadChatCount(msg.data.unreadTotal);
+          } else {
+            void loadUnread();
+          }
+        };
+      }
+    } catch {
+      channel = null;
+    }
+
+    return () => {
+      active = false;
+      if (timer) window.clearInterval(timer);
+      window.removeEventListener("ulanganku:chat-unread", onUnreadEvent);
+      try {
+        channel?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [isChatRoute]);
+
+  useEffect(() => {
+    const onPageHide = () => {
+      try {
+        void fetch("/api/messaging/offline", {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }).catch(() => {});
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, []);
+
   const createExam = useCallback(async () => {
     setCreating(true);
     try {
@@ -126,11 +210,12 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
   );
 
   const nav = [
-    { to: "/dashboard", label: t("Beranda", "Home"), icon: "home", match: (p: string) => p === "/dashboard" || p === "/dashboard/" },
-    { to: "/dashboard/ulangan", label: t("Ulangan", "Exams"), icon: "file", match: (p: string) => p.startsWith("/dashboard/ulangan") },
-    { to: "/template", label: t("Template soal", "Templates"), icon: "file", match: (p: string) => p === "/template" || p.startsWith("/template/") },
-    { to: "/dashboard/hasil", label: t("Hasil & Analitik", "Results & Analytics"), icon: "chart", match: (p: string) => p.startsWith("/dashboard/hasil") },
-    { to: "/dashboard/pro", label: t("Fitur PRO", "PRO Features"), icon: "sparkle", match: (p: string) => p.startsWith("/dashboard/pro") },
+    { to: "/dashboard", label: t("Beranda", "Home"), icon: "home", match: (p: string) => p === "/dashboard" || p === "/dashboard/", badge: 0 },
+    { to: "/dashboard/ulangan", label: t("Ulangan", "Exams"), icon: "file", match: (p: string) => p.startsWith("/dashboard/ulangan"), badge: 0 },
+    { to: "/template", label: t("Template soal", "Templates"), icon: "file", match: (p: string) => p === "/template" || p.startsWith("/template/"), badge: 0 },
+    { to: "/dashboard/hasil", label: t("Hasil & Analitik", "Results & Analytics"), icon: "chart", match: (p: string) => p.startsWith("/dashboard/hasil"), badge: 0 },
+    { to: "/dashboard/chat", label: t("Chat", "Chat"), icon: "message", match: (p: string) => p.startsWith("/dashboard/chat"), badge: unreadChatCount },
+    { to: "/dashboard/pro", label: t("Fitur PRO", "PRO Features"), icon: "sparkle", match: (p: string) => p.startsWith("/dashboard/pro"), badge: 0 },
   ] as const;
 
   return (
@@ -142,6 +227,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
               <Brand />
             </Link>
             <button
+              ref={sidebarCloseRef}
               type="button"
               className="icon-button sidebar-close"
               aria-label={t("Tutup menu", "Close menu")}
@@ -151,16 +237,21 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
             </button>
           </div>
 
-          <button className="btn btn-primary btn-block create-button" onClick={createExam} disabled={creating}>
+          <button type="button" className="btn btn-primary btn-block create-button" onClick={createExam} disabled={creating}>
             <Icon name="plus" size={18} />
             {creating ? t("Membuat...", "Creating...") : t("Buat ulangan", "Create exam")}
           </button>
 
-          <nav className="main-nav" aria-label="Navigasi utama">
+          <nav className="main-nav" aria-label={t("Navigasi utama", "Main navigation")}>
             {nav.map((item) => (
               <Link key={item.to} to={item.to} className={item.match(pathname) ? "active" : ""} aria-current={item.match(pathname) ? "page" : undefined}>
                 <Icon name={item.icon} />
-                {item.label}
+                <span className="nav-label">{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="nav-badge" aria-label={t(`${item.badge} pesan belum dibaca`, `${item.badge} unread messages`)}>
+                    {item.badge > 99 ? "99+" : item.badge}
+                  </span>
+                )}
               </Link>
             ))}
           </nav>
@@ -286,7 +377,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
           </div>
         </aside>
 
-        {menuOpen && <button className="sidebar-backdrop" aria-label={t("Tutup menu", "Close menu")} onClick={() => setMenuOpen(false)} />}
+        {menuOpen && <button type="button" className="sidebar-backdrop" aria-label={t("Tutup menu", "Close menu")} onClick={() => setMenuOpen(false)} />}
 
         <main className="workspace">{children}</main>
 
@@ -324,7 +415,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
             {toast}
           </div>
         )}
-        <DeferredChatbot context="dashboard" />
+        {!isChatRoute && <DeferredChatbot context="dashboard" />}
       </div>
     </Ctx.Provider>
   );

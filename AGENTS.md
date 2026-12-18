@@ -39,3 +39,14 @@ This project uses **Tailwind CSS v4** through the `@tailwindcss/vite` plugin con
 - Use double quotes for strings containing apostrophes (`"We're here to help"`), or escape them in single-quoted strings. An unescaped apostrophe in a single-quoted string breaks the build.
 - Ensure JSX tags are closed and braces are balanced.
 - Export components as default exports.
+
+
+# Rules of Project
+
+- After fix or update project in final dev, auto commit and push on git repo and Claude & Antigravity to be a co-author.
+- Do not make assumptions; always rely on facts and verify the truth through official information.
+- Ask the dev as much information as needed.
+- Run and test in local first, if found the bug, fix it. if no bug, you can commit & push
+- Ensure the changes apply globally, not just to a single country.
+- Add README for English, Indonesian, and more country.
+- Divide tasks among several agents, rather than relying on just one. We need to save time.

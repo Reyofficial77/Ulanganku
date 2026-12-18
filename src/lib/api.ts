@@ -299,16 +299,41 @@ export async function api<T>(
   return data as T;
 }
 
+export type SchoolPlanSummary = {
+  id: string;
+  schoolName: string;
+  ownerEmail: string;
+  planCode: string;
+  maxSeats: number;
+  usedSeats: number;
+  isOwner: boolean;
+  inheritBranding: boolean;
+  expiresOn: string;
+  daysLeft: number;
+};
+
 export type ProStatus = {
   active: boolean;
   expiresOn: string | null;
   daysLeft: number | null;
   isLifetime?: boolean;
+  source?: "personal" | "school_owner" | "school_member" | null;
+  planTier?: "individual" | "school" | null;
+  schoolPlan?: SchoolPlanSummary | null;
   trialAvailable: boolean;
   trialDays: number;
 };
 
-export type ProPlanCode = "1_month" | "3_months" | "lifetime";
+export type ProPlanCode =
+  | "1_month"
+  | "3_months"
+  | "lifetime"
+  | "school_pro_starter_monthly"
+  | "school_pro_starter_yearly"
+  | "school_pro_medium_monthly"
+  | "school_pro_medium_yearly"
+  | "school_pro_max_monthly"
+  | "school_pro_max_yearly";
 
 export type ProPlanOption = {
   code: ProPlanCode;
@@ -317,6 +342,9 @@ export type ProPlanOption = {
   priceIdr: number;
   durationDays: number | null;
   isLifetime: boolean;
+  tier?: "individual" | "school";
+  billingCycle?: "monthly" | "yearly";
+  maxSeats?: number;
 };
 
 export type ProCheckoutInfo = {
@@ -326,6 +354,8 @@ export type ProCheckoutInfo = {
   proActive: boolean;
   expiresOn: string | null;
   isLifetime: boolean;
+  planTier?: "individual" | "school" | null;
+  schoolPlan?: SchoolPlanSummary | null;
 };
 
 export type ProOrder = {
@@ -335,14 +365,133 @@ export type ProOrder = {
   planCode?: ProPlanCode | null;
   planLabel?: string | null;
   durationDays?: number | null;
+  planTier?: "individual" | "school" | null;
+  maxSeats?: number | null;
+  schoolName?: string;
+  customerName?: string;
+  customerPhone?: string;
   email: string;
   createdAt: string;
   priceIdr: number | null;
   adminWhatsappReady: boolean;
 };
 
-export type ProBranding = { accent: string | null; schoolName: string; logoUrl: string | null };
+export type ProBranding = {
+  accent: string | null;
+  schoolName: string;
+  logoUrl: string | null;
+  inheritedFromSchool?: boolean;
+};
 export type ProAiConfig = { active: boolean; config: { enabled: boolean; customPrompt: string } };
+
+export type SchoolPlanMember = {
+  id: string;
+  email: string;
+  role: "admin" | "member";
+  registered: boolean;
+  name: string | null;
+  picture: string | null;
+  e2eeReady: boolean;
+  createdAt: string;
+};
+
+export type SchoolPlanDashboard = {
+  active: boolean;
+  isOwner: boolean;
+  plan: SchoolPlanSummary | null;
+  members: SchoolPlanMember[];
+};
+
+export type ChatKeyBundle = {
+  publicKeyJwk: JsonWebKey;
+  signingPublicKeyJwk: JsonWebKey;
+  encryptedPrivateBundle: string;
+  kdfSalt: string;
+  kdfIv: string;
+  kdfIterations: number;
+  keyVersion: number;
+  updatedAt: string;
+};
+
+export type ChatKeyLookupItem = {
+  email: string;
+  registered: boolean;
+  name: string | null;
+  picture: string | null;
+  hasKey: boolean;
+  publicKeyJwk: JsonWebKey | null;
+  signingPublicKeyJwk: JsonWebKey | null;
+};
+
+export type ChatParticipant = {
+  email: string;
+  name: string | null;
+  alias?: string | null;
+  picture: string | null;
+  role: "admin" | "member";
+  hasKey: boolean;
+  publicKeyJwk: JsonWebKey | null;
+  signingPublicKeyJwk: JsonWebKey | null;
+  hasCurrentRoomKey: boolean;
+  lastReadSeq?: number;
+  lastDeliveredSeq?: number;
+  isTyping?: boolean;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+};
+
+export type ChatWrappedKey = {
+  keyVersion: number;
+  wrappedRoomKey: string;
+  iv: string;
+  ephemeralPublicKeyJwk: JsonWebKey;
+  wrappedByEmail: string;
+};
+
+export type ChatMessageEnvelope = {
+  id: string;
+  seq: number;
+  conversationId: string;
+  senderEmail: string;
+  keyVersion: number;
+  ciphertext: string;
+  iv: string;
+  aad: string;
+  signature: string;
+  replyToId: string | null;
+  deletedAt: string | null;
+  editedAt?: string | null;
+  updatedAt?: string;
+  createdAt: string;
+};
+
+export type ChatConversation = {
+  id: string;
+  type: "direct" | "group";
+  title: string;
+  schoolPlanId: string | null;
+  currentKeyVersion: number;
+  lastMessageAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  myRole: "admin" | "member";
+  lastReadSeq: number;
+  unreadCount: number;
+  hasAnyCurrentRoomKey?: boolean;
+  participants: ChatParticipant[];
+  myKeys: ChatWrappedKey[];
+  pendingKeyEmails: string[];
+  lastMessage: ChatMessageEnvelope | null;
+};
+
+export type ChatSyncResponse = {
+  latestSeq: number;
+  unreadTotal: number;
+  serverNow?: string;
+  conversations?: ChatConversation[];
+  newMessages?: ChatMessageEnvelope[];
+  deletedMessageIds?: string[];
+};
 
 export type ExamComment = {
   id: string;
