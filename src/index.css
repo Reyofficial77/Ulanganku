@@ -1990,7 +1990,8 @@ select.select {
   flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: var(--muted);
 }
 .chat-thread-preview svg { flex: none; display: block; transform: translateY(-0.5px); }
-.chat-thread-preview > span { flex: 1; min-width: 0; }
+.chat-thread-preview > .chat-ticks { flex: none; }
+.chat-thread-preview > span:not(.chat-ticks) { flex: 1; min-width: 0; }
 .chat-thread-preview-empty { color: var(--faint); font-style: italic; }
 .chat-unread-pill {
   display: inline-grid; place-items: center; flex: none; min-width: 20px; height: 20px; padding: 0 6px;
