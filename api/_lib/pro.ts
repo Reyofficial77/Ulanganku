@@ -289,10 +289,17 @@ export async function getCheckoutInfo(user: SessionUser) {
 
 export async function claimTrial(user: SessionUser, req: VercelRequest) {
   const email = user.email.toLowerCase();
-  const [registered] = await q("SELECT plan_tier FROM pro_access WHERE email = $1", [email]);
+  const [registered] = await q(
+    "SELECT plan_tier FROM pro_access WHERE lower(trim(email)) = $1 ORDER BY expires_on DESC LIMIT 1",
+    [email],
+  );
   if (!registered) throw new HttpError(403, "Promo PRO belum tersedia untuk akun ini.");
   if (registered.plan_tier === "school") {
     throw new HttpError(403, "Promo uji coba PRO hanya tersedia untuk paket individu.");
+  }
+  const current = await resolveEffectivePro(user.id, user.email);
+  if (current.active) {
+    throw new HttpError(409, "Akses PRO pada akun ini sudah aktif.");
   }
 
   // ON CONFLICT menangani dua kasus sekaligus: akun sudah pernah ikut promo, atau perangkat sudah dipakai akun lain.

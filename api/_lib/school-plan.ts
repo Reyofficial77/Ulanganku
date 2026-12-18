@@ -50,9 +50,16 @@ function isLifetimeExpiry(expiresOn: string | null): boolean {
   return Boolean(expiresOn && expiresOn >= "2099-01-01");
 }
 
+function defaultSeatsForPlanCode(planCode: string): number {
+  const code = planCode.toLowerCase();
+  if (code.includes("_max_")) return 70;
+  if (code.includes("_medium_")) return 35;
+  return 15;
+}
+
 /**
  * Sinkronkan record school_plans jika pemilik sudah diaktifkan akses PRO sekolah
- * baik lewat kolom pro_access (plan_tier = 'school') maupun lewat pro_orders (status = 'done').
+ * baik lewat kolom pro_access (plan_tier = 'school') maupun lewat pro_orders sekolah (status = 'done').
  */
 export async function syncSchoolPlanForOwner(user: SessionUser): Promise<void> {
   const email = normalizeEmail(user.email);
@@ -65,43 +72,71 @@ export async function syncSchoolPlanForOwner(user: SessionUser): Promise<void> {
             max_seats,
             school_name
        FROM pro_access
-      WHERE email = $1`,
+      WHERE lower(trim(email)) = $1
+      ORDER BY expires_on DESC
+      LIMIT 1`,
     [email],
   );
-  if (!access || Number(access.days_left) < 0) return;
 
-  const [latestDoneOrder] = await q(
-    `SELECT plan_code, plan_tier, max_seats, school_name
+  const [latestSchoolOrder] = await q(
+    `SELECT plan_code, plan_tier, max_seats, school_name, duration_days,
+            to_char(
+              (COALESCE(updated_at, created_at) AT TIME ZONE 'Asia/Jakarta')::date
+              + COALESCE(NULLIF(duration_days, 0), CASE WHEN plan_code LIKE '%_yearly' THEN 365 ELSE 30 END),
+              'YYYY-MM-DD'
+            ) AS order_expires_on,
+            (
+              ((COALESCE(updated_at, created_at) AT TIME ZONE 'Asia/Jakarta')::date
+               + COALESCE(NULLIF(duration_days, 0), CASE WHEN plan_code LIKE '%_yearly' THEN 365 ELSE 30 END))
+              - ${TODAY}
+            )::int AS order_days_left
        FROM pro_orders
-      WHERE (user_id = $1 OR lower(email) = $2)
+      WHERE (user_id = $1 OR lower(trim(email)) = $2)
         AND status = 'done'
-      ORDER BY updated_at DESC
+        AND (plan_tier = 'school' OR plan_code LIKE 'school_%')
+      ORDER BY updated_at DESC, created_at DESC
       LIMIT 1`,
     [user.id, email],
   );
 
-  const isSchoolAccess = access.plan_tier === "school";
-  if (!isSchoolAccess) return;
-  const isSchoolOrder = latestDoneOrder?.plan_tier === "school";
-  const [existingPlan] = await q("SELECT id, max_seats, school_name, plan_code FROM school_plans WHERE owner_email = $1", [email]);
+  const isSchoolAccess = Boolean(access) && Number(access.days_left) >= 0 && access.plan_tier === "school";
+  const isActiveSchoolOrder = Boolean(latestSchoolOrder) && Number(latestSchoolOrder.order_days_left) >= 0;
+  if (!isSchoolAccess && !isActiveSchoolOrder) return;
 
-  const maxSeats = isSchoolAccess && Number(access.max_seats) > 1
-    ? Number(access.max_seats)
-    : isSchoolOrder && Number(latestDoneOrder?.max_seats) > 1
-      ? Number(latestDoneOrder.max_seats)
-      : existingPlan
-        ? Number(existingPlan.max_seats)
-        : 15;
+  const [existingPlan] = await q(
+    "SELECT id, max_seats, school_name, plan_code FROM school_plans WHERE owner_email = $1",
+    [email],
+  );
 
-  const schoolName =
-    String(access.school_name ?? "").trim() ||
-    (isSchoolOrder ? String(latestDoneOrder?.school_name ?? "").trim() : "") ||
-    String(existingPlan?.school_name ?? "").trim();
+  const orderExpiresOn = isActiveSchoolOrder ? String(latestSchoolOrder.order_expires_on) : "";
+  const accessExpiresOn = isSchoolAccess ? String(access.expires_on) : "";
+  const targetExpiresOn =
+    isSchoolAccess && isActiveSchoolOrder
+      ? accessExpiresOn > orderExpiresOn
+        ? accessExpiresOn
+        : orderExpiresOn
+      : isSchoolAccess
+        ? accessExpiresOn
+        : orderExpiresOn;
 
   const planCode =
-    (isSchoolOrder ? String(latestDoneOrder?.plan_code ?? "").trim() : "") ||
+    (isActiveSchoolOrder ? String(latestSchoolOrder.plan_code ?? "").trim() : "") ||
     String(existingPlan?.plan_code ?? "").trim() ||
     "school_pro_starter_monthly";
+
+  const maxSeats =
+    isSchoolAccess && Number(access.max_seats) > 1
+      ? Number(access.max_seats)
+      : isActiveSchoolOrder && Number(latestSchoolOrder.max_seats) > 1
+        ? Number(latestSchoolOrder.max_seats)
+        : existingPlan && Number(existingPlan.max_seats) > 1
+          ? Number(existingPlan.max_seats)
+          : defaultSeatsForPlanCode(planCode);
+
+  const schoolName =
+    (isSchoolAccess ? String(access.school_name ?? "").trim() : "") ||
+    (isActiveSchoolOrder ? String(latestSchoolOrder.school_name ?? "").trim() : "") ||
+    String(existingPlan?.school_name ?? "").trim();
 
   await q(
     `INSERT INTO school_plans (owner_user_id, owner_email, school_name, plan_code, max_seats, expires_on)
@@ -111,9 +146,9 @@ export async function syncSchoolPlanForOwner(user: SessionUser): Promise<void> {
            max_seats = GREATEST(1, EXCLUDED.max_seats),
            plan_code = EXCLUDED.plan_code,
            school_name = CASE WHEN school_plans.school_name <> '' THEN school_plans.school_name ELSE EXCLUDED.school_name END,
-           expires_on = EXCLUDED.expires_on,
+           expires_on = CASE WHEN $7 THEN EXCLUDED.expires_on ELSE GREATEST(school_plans.expires_on, EXCLUDED.expires_on) END,
            updated_at = now()`,
-    [user.id, email, schoolName, planCode, maxSeats, access.expires_on],
+    [user.id, email, schoolName, planCode, maxSeats, targetExpiresOn, isSchoolAccess],
   );
 }
 
@@ -141,7 +176,9 @@ export async function resolveEffectivePro(userId: string, emailHint?: string): P
             (expires_on - ${TODAY})::int AS days_left,
             plan_tier
        FROM pro_access
-      WHERE email = $1`,
+      WHERE lower(trim(email)) = $1
+      ORDER BY expires_on DESC
+      LIMIT 1`,
     [email],
   );
 

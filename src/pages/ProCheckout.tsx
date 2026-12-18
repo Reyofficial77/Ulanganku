@@ -370,12 +370,22 @@ export default function ProCheckout() {
                 <div className="notice" role="status">
                   <Icon name="shield" size={16} />
                   <span>
-                    {checkoutInfo.isLifetime
-                      ? t(`Akun ${user.email} sudah memiliki akses PRO selamanya.`, `Account ${user.email} already has lifetime PRO access.`)
-                      : t(
-                          `PRO kamu sedang aktif sampai ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. Pembelian baru akan memperpanjang masa aktif setelah dikonfirmasi admin.`,
-                          `Your PRO is active until ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. A new order will extend access after admin confirmation.`,
-                        )}
+                    {checkoutInfo.planTier === "individual"
+                      ? checkoutInfo.isLifetime
+                        ? t(
+                            `Akun ${user.email} memiliki PRO Individu selamanya. Anda tetap dapat meningkatkan ke Pro Plan Sekolah tanpa kehilangan akses pribadi.`,
+                            `Account ${user.email} has lifetime Individual PRO. You can still upgrade to a School Pro Plan without losing personal access.`,
+                          )
+                        : t(
+                            `PRO Individu kamu aktif sampai ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. Anda tetap dapat meningkatkan ke Pro Plan Sekolah atau memperpanjang masa aktif.`,
+                            `Your Individual PRO is active until ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. You can still upgrade to a School Pro Plan or extend your access.`,
+                          )
+                      : checkoutInfo.isLifetime
+                        ? t(`Akun ${user.email} sudah memiliki akses PRO selamanya.`, `Account ${user.email} already has lifetime PRO access.`)
+                        : t(
+                            `PRO kamu sedang aktif sampai ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. Pembelian baru akan memperpanjang masa aktif setelah dikonfirmasi admin.`,
+                            `Your PRO is active until ${checkoutInfo.expiresOn ? formatDateShort(checkoutInfo.expiresOn) : "-"}. A new order will extend access after admin confirmation.`,
+                          )}
                   </span>
                 </div>
               )}
