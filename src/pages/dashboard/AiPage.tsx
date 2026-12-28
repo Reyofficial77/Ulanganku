@@ -20,17 +20,47 @@ export default function AiPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [credits, setCredits] = useState<Credits | null>(null);
   const [input, setInput] = useState("");
-  const [attachment, setAttachment] = useState<{ name: string; mimeType: string; data: string } | null>(null);
+  const [attachment, setAttachment] = useState<{ name: string; displayName: string; mimeType: string; data: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const requestRef = useRef<{ fingerprint: string; id: string } | null>(null);
   const [models, setModels] = useState<AiModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(true);
+  const [serviceError, setServiceError] = useState("");
   const [model, setModel] = useState("");
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const modelPickerRef = useRef<HTMLDivElement>(null);
+  const modelOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [tools, setTools] = useState(false);
   useEffect(() => {
     void api<{ models: AiModel[]; defaultModel: string }>("/ai/models")
-      .then((r) => { setModels(r.models); setModel(r.defaultModel); })
-      .catch((e: Error) => setError(e.message));
+      .then((r) => {
+        setModels(r.models);
+        setModel(r.defaultModel);
+        if (!r.models.some((item) => item.available)) {
+          setServiceError(t("Model AI belum tersedia. Admin perlu mengatur API key penyedia.", "AI models are unavailable. An administrator must configure provider API keys."));
+        }
+      })
+      .catch((e: Error) => setServiceError(e.message))
+      .finally(() => setModelsLoading(false));
   }, []);
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !modelPickerRef.current?.contains(event.target)) setModelMenuOpen(false);
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setModelMenuOpen(false);
+        modelPickerRef.current?.querySelector<HTMLButtonElement>(".ai-model-trigger")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeEscape);
+    };
+  }, [modelMenuOpen]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
@@ -41,7 +71,9 @@ export default function AiPage() {
     setSessions(s.sessions);
     setCredits(c);
   }, []);
-  useEffect(() => { void refresh().catch((e: Error) => setError(e.message)); }, [refresh]);
+  useEffect(() => {
+    void refresh().catch((e: Error) => { setError(e.message); setServiceError(e.message); });
+  }, [refresh]);
 
   async function selectSession(id: string) {
     if (busy) return;
@@ -57,20 +89,38 @@ export default function AiPage() {
 
   async function attachFile(file?: File) {
     if (!file) return;
-    if (file.size > 2_097_152 || !["image/png","image/jpeg","image/webp","application/pdf"].includes(file.type)) {
-      setError(t("Pilih PNG, JPEG, WebP, atau PDF maksimal 2 MB.", "Choose a PNG, JPEG, WebP or PDF up to 2 MB."));
+    const types: Record<string, { extension: string; signature: (bytes: Uint8Array) => boolean }> = {
+      "image/png": { extension: ".png", signature: (b) => b.length >= 8 && [137,80,78,71,13,10,26,10].every((v, i) => b[i] === v) },
+      "image/jpeg": { extension: ".jpg", signature: (b) => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+      "image/webp": { extension: ".webp", signature: (b) => b.length >= 12 && String.fromCharCode(...b.slice(0,4)) === "RIFF" && String.fromCharCode(...b.slice(8,12)) === "WEBP" },
+      "application/pdf": { extension: ".pdf", signature: (b) => b.length >= 5 && String.fromCharCode(...b.slice(0,5)) === "%PDF-" },
+    };
+    const descriptor = types[file.type];
+    if (!descriptor || file.size === 0 || file.size > 2_097_152) {
+      setError(t("Pilih PNG, JPEG, WebP, atau PDF yang valid dan maksimal 2 MB.", "Choose a valid PNG, JPEG, WebP or PDF up to 2 MB."));
       return;
     }
     try {
+      const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      if (!descriptor.signature(bytes)) throw new Error("invalid-file");
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      setAttachment({ name: file.name, mimeType: file.type, data });
+      if (!data || data.length > 2_800_000) throw new Error("invalid-file");
+      setAttachment({
+        name: crypto.randomUUID() + descriptor.extension,
+        displayName: file.name.slice(0, 120),
+        mimeType: file.type,
+        data,
+      });
       setError("");
-    } catch { setError(t("Lampiran gagal dibaca.", "Unable to read attachment.")); }
+    } catch {
+      setAttachment(null);
+      setError(t("Isi file tidak sesuai format yang didukung.", "File contents do not match a supported format."));
+    }
   }
 
   async function send(event: FormEvent) {
@@ -89,14 +139,18 @@ export default function AiPage() {
       }
       const fingerprint = JSON.stringify({ id, content, attachment, model });
       if (requestRef.current?.fingerprint !== fingerprint) requestRef.current = { fingerprint, id: crypto.randomUUID() };
-      const result = await api<{ answer: string; credits: Credits }>(`/ai/sessions/${id}/messages`, { body: { content, attachment, model, requestId: requestRef.current.id } });
+      const result = await api<{ answer: string; credits: Credits }>(`/ai/sessions/${id}/messages`, { body: { content, attachment: attachment ? { name: attachment.name, mimeType: attachment.mimeType, data: attachment.data } : null, model, requestId: requestRef.current.id } });
       requestRef.current = null;
       setMessages((prev) => [...prev, { role: "user", content }, { role: "assistant", content: result.answer }]);
       setCredits(result.credits);
       setInput("");
       setAttachment(null);
       await refresh().catch(() => {});
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      const message = (e as Error).message;
+      setError(message);
+      if (/database|skema AI|AI_DATABASE_URL/i.test(message)) setServiceError(message);
+    }
     finally { setBusy(false); }
   }
 
@@ -130,6 +184,22 @@ export default function AiPage() {
         {selected && <button type="button" disabled={busy} onClick={() => void removeSession()}>{t("Hapus percakapan", "Delete conversation")}</button>}
       </div>
       <section className="ai-workspace">
+        {serviceError && <div className="ai-service-status" role="status">
+          <div><strong>{t("Ulanganku AI belum siap", "Ulanganku AI is not ready")}</strong><p>{serviceError}</p></div>
+          <button type="button" className="btn btn-secondary" onClick={() => {
+            setServiceError(""); setError(""); setModelsLoading(true);
+            void Promise.all([
+              refresh(),
+              api<{ models: AiModel[]; defaultModel: string }>("/ai/models"),
+            ]).then(([_, response]) => {
+              setModels(response.models);
+              setModel(response.defaultModel);
+              if (!response.models.some((item) => item.available)) {
+                setServiceError(t("Model AI belum tersedia. Admin perlu mengatur API key penyedia.", "AI models are unavailable. An administrator must configure provider API keys."));
+              }
+            }).catch((e: Error) => setServiceError(e.message)).finally(() => setModelsLoading(false));
+          }}>{t("Coba lagi", "Retry")}</button>
+        </div>}
         {credits && <div className="ai-credit">
           <strong>{credits.school ? "School PAYG" : t("Kredit harian", "Daily credits")}</strong>
           {!credits.school && <>
@@ -151,20 +221,65 @@ export default function AiPage() {
         {error && <p className="notice notice-danger" role="alert">{error}</p>}
         <form className="ai-composer" onSubmit={(e) => void send(e)}>
           <textarea aria-label={t("Pesan untuk AI", "Message to AI")} placeholder={t("Tulis pesan...", "Message...")} maxLength={6000} value={input} onChange={(e) => setInput(e.target.value)} />
-          {attachment && <button type="button" className="btn btn-secondary" onClick={() => setAttachment(null)}>{attachment.name} ×</button>}
+          {attachment && <button type="button" className="btn btn-secondary" onClick={() => setAttachment(null)}>{attachment.displayName} ×</button>}
           <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(e) => { void attachFile(e.target.files?.[0]); e.target.value = ""; }} />
-          <label className="ai-model-picker">
-            {t("Model", "Model")}
-            <select value={model} onChange={(e) => setModel(e.target.value)} aria-label={t("Pilih model AI", "Select AI model")}>
-              {models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>
-                {m.id} · {m.inputModalities.join(", ")}{!m.available ? " · unavailable" : ""}
-              </option>)}
-            </select>
-          </label>
+          <div className="ai-model-picker" ref={modelPickerRef}>
+            <span className="ai-model-label">{t("Model", "Model")}</span>
+            <div className="ai-model-control">
+              <button type="button" className="ai-model-trigger" aria-haspopup="listbox"
+                aria-expanded={modelMenuOpen} aria-controls="ai-model-options"
+                disabled={modelsLoading || models.length === 0}
+                onClick={() => setModelMenuOpen((open) => !open)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setModelMenuOpen(true);
+                    window.setTimeout(() => modelOptionRefs.current[models.findIndex((item) => item.available)]?.focus(), 0);
+                  }
+                }}>
+                <span className="ai-model-trigger-main">
+                  <strong>{models.find((item) => item.id === model)?.id ?? (modelsLoading
+                    ? t("Memuat model...", "Loading models...")
+                    : t("Model belum tersedia", "Models unavailable"))}</strong>
+                  <small>{models.find((item) => item.id === model)?.inputModalities.join(" · ") ?? ""}</small>
+                </span>
+                <Icon name="chevron" size={16} />
+              </button>
+              {modelMenuOpen && <div id="ai-model-options" role="listbox" aria-label={t("Pilih model AI", "Choose an AI model")} className="ai-model-menu">
+                {models.map((item, index) => <button type="button" role="option" aria-selected={model === item.id}
+                  aria-disabled={!item.available} disabled={!item.available} key={item.id}
+                  ref={(node) => { modelOptionRefs.current[index] = node; }}
+                  className={`ai-model-option${model === item.id ? " ai-model-option-active" : ""}`}
+                  onClick={() => { setModel(item.id); setModelMenuOpen(false); }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      event.preventDefault();
+                      const direction = event.key === "ArrowDown" ? 1 : -1;
+                      for (let step = 1; step <= models.length; step++) {
+                        const next = (index + direction * step + models.length) % models.length;
+                        if (models[next].available) { modelOptionRefs.current[next]?.focus(); break; }
+                      }
+                    }
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      if (item.available) {
+                        setModel(item.id); setModelMenuOpen(false);
+                        modelPickerRef.current?.querySelector<HTMLButtonElement>(".ai-model-trigger")?.focus();
+                      }
+                    }
+                  }}>
+                  <span className="ai-model-option-name">{item.id}</span>
+                  <span className="ai-model-option-meta">{item.provider} · {item.inputModalities.join(", ")}</span>
+                  {!item.available && <span className="ai-model-unavailable">{t("Tidak tersedia", "Unavailable")}</span>}
+                  {model === item.id && <span className="ai-model-selected">{t("Dipilih", "Selected")}</span>}
+                </button>)}
+              </div>}
+            </div>
+          </div>
           <div className="ai-composer-actions">
             <button type="button" className="btn btn-secondary" aria-label={t("Tambah lampiran", "Add attachment")} onClick={() => fileInput.current?.click()}>+</button>
             <button type="button" className="btn btn-secondary" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !input.trim() || !model || !models.some((m) => m.id === model && m.available)} aria-label={t("Kirim", "Send")}><Icon name="arrow" size={18} /></button>
+            <button type="submit" className="btn btn-primary" disabled={busy || !input.trim() || !model || modelsLoading || !models.some((m) => m.id === model && m.available)} aria-label={t("Kirim", "Send")}><Icon name="arrow" size={18} /></button>
           </div>
           {tools && <div className="ai-tools">{prompts.map((p) => <button type="button" key={p} onClick={() => { setInput(p); setTools(false); }}>{p.trim()}</button>)}</div>}
         </form>
