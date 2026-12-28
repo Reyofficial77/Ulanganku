@@ -260,63 +260,65 @@ export default function AiPage() {
           <textarea ref={composerRef} aria-label={t("Pesan untuk AI", "Message to AI")} placeholder={t("Tulis pesan...", "Message...")} maxLength={6000} value={input} onChange={(e) => setInput(e.target.value)} />
           {attachment && <button type="button" className="btn btn-secondary" onClick={() => setAttachment(null)}>{attachment.displayName} ×</button>}
           <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(e) => { void attachFile(e.target.files?.[0]); e.target.value = ""; }} />
-          <div className="ai-model-picker" ref={modelPickerRef}>
-            <span className="ai-model-label">{t("Model", "Model")}</span>
-            <div className="ai-model-control">
-              <button type="button" className="ai-model-trigger" aria-haspopup="listbox"
-                aria-expanded={modelMenuOpen} aria-controls="ai-model-options"
-                disabled={modelsLoading || models.length === 0}
-                onClick={() => setModelMenuOpen((open) => !open)}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setModelMenuOpen(true);
-                    window.setTimeout(() => modelOptionRefs.current[models.findIndex((item) => item.available)]?.focus(), 0);
-                  }
-                }}>
-                <span className="ai-model-trigger-main">
-                  <strong>{models.find((item) => item.id === model)
-                    ? friendlyModelName(model)
-                    : modelsLoading
-                      ? t("Memuat model...", "Loading models...")
-                      : t("Model belum tersedia", "Models unavailable")}</strong>
-                </span>
-                <Icon name="chevron" size={16} />
-              </button>
-              {modelMenuOpen && <div id="ai-model-options" role="listbox" aria-label={t("Pilih model AI", "Choose an AI model")} className="ai-model-menu">
-                {models.map((item, index) => <button type="button" role="option" aria-selected={model === item.id}
-                  aria-disabled={!item.available} disabled={!item.available} key={item.id}
-                  ref={(node) => { modelOptionRefs.current[index] = node; }}
-                  className={`ai-model-option${model === item.id ? " ai-model-option-active" : ""}`}
-                  onClick={() => { setModel(item.id); setModelMenuOpen(false); }}
+          <div className="ai-composer-controls">
+            <div className="ai-model-picker" ref={modelPickerRef}>
+              <span className="ai-model-label">{t("Model", "Model")}</span>
+              <div className="ai-model-control">
+                <button type="button" className="ai-model-trigger" aria-haspopup="listbox"
+                  aria-expanded={modelMenuOpen} aria-controls="ai-model-options"
+                  disabled={modelsLoading || models.length === 0}
+                  onClick={() => setModelMenuOpen((open) => !open)}
                   onKeyDown={(event) => {
-                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      const direction = event.key === "ArrowDown" ? 1 : -1;
-                      for (let step = 1; step <= models.length; step++) {
-                        const next = (index + direction * step + models.length) % models.length;
-                        if (models[next].available) { modelOptionRefs.current[next]?.focus(); break; }
-                      }
-                    }
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      if (item.available) {
-                        setModel(item.id); setModelMenuOpen(false);
-                        modelPickerRef.current?.querySelector<HTMLButtonElement>(".ai-model-trigger")?.focus();
-                      }
+                      setModelMenuOpen(true);
+                      window.setTimeout(() => modelOptionRefs.current[models.findIndex((item) => item.available)]?.focus(), 0);
                     }
                   }}>
-                  <span className="ai-model-option-name">{friendlyModelName(item.id)}</span>
-                  {!item.available && <span className="ai-model-unavailable">{t("Tidak tersedia", "Unavailable")}</span>}
-                  {model === item.id && <span className="ai-model-selected">{t("Dipilih", "Selected")}</span>}
-                </button>)}
-              </div>}
+                  <span className="ai-model-trigger-main">
+                    <strong>{models.find((item) => item.id === model)
+                      ? friendlyModelName(model)
+                      : modelsLoading
+                        ? t("Memuat model...", "Loading models...")
+                        : t("Model belum tersedia", "Models unavailable")}</strong>
+                  </span>
+                  <Icon name="chevron" size={16} />
+                </button>
+                {modelMenuOpen && <div id="ai-model-options" role="listbox" aria-label={t("Pilih model AI", "Choose an AI model")} className="ai-model-menu">
+                  {models.map((item, index) => <button type="button" role="option" aria-selected={model === item.id}
+                    aria-disabled={!item.available} disabled={!item.available} key={item.id}
+                    ref={(node) => { modelOptionRefs.current[index] = node; }}
+                    className={`ai-model-option${model === item.id ? " ai-model-option-active" : ""}`}
+                    onClick={() => { setModel(item.id); setModelMenuOpen(false); }}
+                    onKeyDown={(event) => {
+                      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                        event.preventDefault();
+                        const direction = event.key === "ArrowDown" ? 1 : -1;
+                        for (let step = 1; step <= models.length; step++) {
+                          const next = (index + direction * step + models.length) % models.length;
+                          if (models[next].available) { modelOptionRefs.current[next]?.focus(); break; }
+                        }
+                      }
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        if (item.available) {
+                          setModel(item.id); setModelMenuOpen(false);
+                          modelPickerRef.current?.querySelector<HTMLButtonElement>(".ai-model-trigger")?.focus();
+                        }
+                      }
+                    }}>
+                    <span className="ai-model-option-name">{friendlyModelName(item.id)}</span>
+                    {!item.available && <span className="ai-model-unavailable">{t("Tidak tersedia", "Unavailable")}</span>}
+                    {model === item.id && <span className="ai-model-selected">{t("Dipilih", "Selected")}</span>}
+                  </button>)}
+                </div>}
+              </div>
             </div>
-          </div>
-          <div className="ai-composer-actions">
-            <button type="button" className="btn btn-secondary" aria-label={t("Tambah lampiran", "Add attachment")} onClick={() => fileInput.current?.click()}>+</button>
-            <button type="button" className="btn btn-secondary" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !input.trim() || !model || modelsLoading || !models.some((m) => m.id === model && m.available)} aria-label={t("Kirim", "Send")}><Icon name="arrow" size={18} /></button>
+            <div className="ai-composer-actions">
+              <button type="button" className="btn btn-secondary" aria-label={t("Tambah lampiran", "Add attachment")} onClick={() => fileInput.current?.click()}>+</button>
+              <button type="button" className="btn btn-secondary" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !input.trim() || !model || modelsLoading || !models.some((m) => m.id === model && m.available)} aria-label={t("Kirim", "Send")}><Icon name="arrow" size={18} /></button>
+            </div>
           </div>
           {tools && <div className="ai-tools">{prompts.map((p) => <button type="button" key={p} onClick={() => { setInput(p); setTools(false); }}>{p.trim()}</button>)}</div>}
         </form>
