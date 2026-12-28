@@ -1,4 +1,9 @@
 -- Run once on the dedicated AI database. No application database tables are altered.
+-- The transaction prevents a failed run from leaving a partial AI schema.
+BEGIN;
+CREATE TABLE IF NOT EXISTS ai_schema_version (
+  component text PRIMARY KEY, version integer NOT NULL CHECK (version > 0), applied_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS ai_mcp_daily_usage (
   user_id text NOT NULL, period_start date NOT NULL, calls integer NOT NULL DEFAULT 0 CHECK (calls >= 0),
   PRIMARY KEY (user_id, period_start)
@@ -256,3 +261,7 @@ BEGIN
  UPDATE ai_usage_logs SET response_text=p_answer WHERE id=p_id;
  RETURN true;
 END $$;
+
+INSERT INTO ai_schema_version(component,version) VALUES('ai',1)
+ON CONFLICT(component) DO UPDATE SET version=EXCLUDED.version, applied_at=now();
+COMMIT;

@@ -17,7 +17,12 @@ export async function aiQuery<T = Record<string, any>>(sql: string, params: unkn
   } catch (error) {
     const code = String((error as { code?: string })?.code ?? "");
     console.error("AI database query failed", { code: code || "unknown" });
-    if (code === "42P01") throw new HttpError(503, "Skema database AI belum lengkap. Jalankan ai-schema.sql pada AI_DATABASE_URL.");
+    if (code === "42P01") {
+      const message = String((error as { message?: string })?.message ?? "");
+      const missingObject = message.match(/relation ["']([^"']+)["'] does not exist/i)?.[1];
+      console.error("AI schema object is missing", { object: missingObject ?? "unknown" });
+      throw new HttpError(503, `Skema database AI belum lengkap${missingObject ? `: ${missingObject}` : ""}. Jalankan ulang ai-schema.sql pada AI_DATABASE_URL.`);
+    }
     if (code === "28P01" || code === "3D000") throw new HttpError(503, "Koneksi AI_DATABASE_URL salah atau database belum tersedia.");
     throw new HttpError(503, "Database AI tidak dapat dihubungi. Periksa AI_DATABASE_URL dan skema database.");
   }

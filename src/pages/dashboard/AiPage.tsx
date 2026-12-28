@@ -13,6 +13,28 @@ type Session = { id: string; title: string; updated_at: string };
 type Message = { role: "user" | "assistant"; content: string };
 type Credits = { limit: number; used: number; paid: number; remaining: number; resetAt: string; school: boolean; schoolBalance: number };
 
+const FRIENDLY_MODEL_NAMES: Record<string, string> = {
+  "nvidia/nemotron-3.5-super-vl:free": "Nemotron 3.5 Super VL",
+  "perplexity/pplx-decider-v1.3:free": "PPLX Decider 1.3",
+  "nvidia/nemotron-3-ultra-550b-a55b:free": "Nemotron 3 Ultra",
+  "nvidia/nemotron-3.5-lightning:free": "Nemotron 3.5 Lightning",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": "Nemotron 3 Nano Omni",
+  "google/gemma-4-26b-a4b-it:free": "Gemma 4 26B",
+  "deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash",
+  "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash 1017",
+  "gpt-6-luna": "GPT-6 Luna",
+  "gpt-6-1-sol": "GPT-6.1 Sol",
+  "gpt-6-1-terra": "GPT-6.1 Terra",
+  "gpt-6-2-sol": "GPT-6.2 Sol",
+};
+
+function friendlyModelName(id: string): string {
+  const normalized = id.toLowerCase();
+  if (FRIENDLY_MODEL_NAMES[normalized]) return FRIENDLY_MODEL_NAMES[normalized];
+  const slug = normalized.split("/").at(-1)?.replace(/:[^:]+$/, "") ?? normalized;
+  return slug.replace(/[-_]+/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
 export default function AiPage() {
   const { t } = usePreferences();
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -238,10 +260,11 @@ export default function AiPage() {
                   }
                 }}>
                 <span className="ai-model-trigger-main">
-                  <strong>{models.find((item) => item.id === model)?.id ?? (modelsLoading
-                    ? t("Memuat model...", "Loading models...")
-                    : t("Model belum tersedia", "Models unavailable"))}</strong>
-                  <small>{models.find((item) => item.id === model)?.inputModalities.join(" · ") ?? ""}</small>
+                  <strong>{models.find((item) => item.id === model)
+                    ? friendlyModelName(model)
+                    : modelsLoading
+                      ? t("Memuat model...", "Loading models...")
+                      : t("Model belum tersedia", "Models unavailable")}</strong>
                 </span>
                 <Icon name="chevron" size={16} />
               </button>
@@ -268,8 +291,7 @@ export default function AiPage() {
                       }
                     }
                   }}>
-                  <span className="ai-model-option-name">{item.id}</span>
-                  <span className="ai-model-option-meta">{item.provider} · {item.inputModalities.join(", ")}</span>
+                  <span className="ai-model-option-name">{friendlyModelName(item.id)}</span>
                   {!item.available && <span className="ai-model-unavailable">{t("Tidak tersedia", "Unavailable")}</span>}
                   {model === item.id && <span className="ai-model-selected">{t("Dipilih", "Selected")}</span>}
                 </button>)}
