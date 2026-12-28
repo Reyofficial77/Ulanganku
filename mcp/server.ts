@@ -460,6 +460,24 @@ server.resource(
   }),
 );
 
+// Count each authenticated local MCP tool invocation once, even when it makes several API requests.
+const originalTool = server.tool.bind(server);
+server.tool = ((...args: any[]) => {
+  const name = String(args[0]);
+  const callback = args[args.length - 1];
+  if (!["login_google", "complete_login", "logout_google"].includes(name) && typeof callback === "function") {
+    args[args.length - 1] = async (...callbackArgs: any[]) => {
+      try {
+        await authedApi("/api/mcp/usage", { method: "POST", body: {} });
+        return await callback(...callbackArgs);
+      } catch (error) {
+        return errResult(error);
+      }
+    };
+  }
+  return (originalTool as (...values: any[]) => unknown)(...args);
+}) as typeof server.tool;
+
 /* ------------------------- Auth Tools (Google OAuth) ------------------------- */
 
 server.tool(

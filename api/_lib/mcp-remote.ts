@@ -1,3 +1,4 @@
+import { consumeFreeMcpCall } from "./ai-db.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, randomBytes } from "node:crypto";
 import { q } from "./db.js";
@@ -1152,6 +1153,7 @@ export async function handleJsonRpcMessage(msg: any, user: SessionUser, origin: 
       const toolName = String(params.name ?? "");
       const toolArgs = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, any>;
       try {
+        if (!(await isProUser(user.id))) await consumeFreeMcpCall(user.id);
         const result = await callRemoteTool(toolName, toolArgs, user, origin);
         return {
           jsonrpc: "2.0",

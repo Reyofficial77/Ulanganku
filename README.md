@@ -115,3 +115,7 @@ URL ulangan selalu memakai origin yang sedang dibuka (`window.location.origin`),
 
 - [SETUP.md](./SETUP.md) — panduan setup lokal, environment variables, database Neon, Google OAuth, Gemini API, deployment Vercel, dan optimasi performa.
 - [mcp/README.md](./mcp/README.md) — panduan menghubungkan Remote MCP (`/api/mcp`) dan Local stdio MCP ke ChatGPT, Claude, Cursor, Antigravity, atau Gemini CLI.
+
+## Ulanganku AI
+
+Konfigurasi database AI, harga model, migrasi, dan pengujian tersedia di [AI_SETUP.md](./AI_SETUP.md).

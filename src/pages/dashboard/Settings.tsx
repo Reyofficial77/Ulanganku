@@ -1,3 +1,4 @@
+import AdPreference from "../../components/AdPreference";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { FormPanelSkeleton } from "../../components/Skeleton";
@@ -194,6 +195,7 @@ export default function Settings() {
   return (
     <>
       <Topbar title={t("Pengaturan", "Settings")} />
+      <AdPreference />
       <div className="page-content">
         <section className="welcome-row">
           <div>

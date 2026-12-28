@@ -1,0 +1,350 @@
+{
+  "reviewedAt": "2026-12-28",
+  "currency": "USD",
+  "unit": "per 1,000,000 tokens",
+  "applicationContextLimitTokens": 256000,
+  "activation": "server_catalog",
+  "notes": [
+    "List prices and credit prices may differ. Coarena free allowances and discounts can change.",
+    "Null means unverified, not zero. Verify provider billing and modalities before activation.",
+    "Coarena may store requests and responses regardless of store setting; review terms before sending student data.",
+    "Ulanganku prices are proposed internal rates, separate from provider prices. Text 0.30/0.60, image 0.50–0.80/1.00–1.20, audio+video 1.00/1.40 USD per million input/output tokens. Unverified provider IDs remain unpriced internally until verified. Coarena promotional zero credit price does not replace list pricing."
+  ],
+  "models": [
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "tier": "free_and_pro",
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0,
+      "outputUsdPerMillion": 0,
+      "pricingStatus": "published_free",
+      "source": "https://openrouter.ai/api/v1/models",
+      "capabilitiesSource": "openrouter_catalog",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 0.8,
+        "output": 1.2
+      },
+      "internalPriceBasis": "proposed_modality_tier",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.95,
+        "output": 1.35
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "perplexity/pplx-decider-v1.3:free",
+      "tier": "pro",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": null,
+      "outputUsdPerMillion": null,
+      "pricingStatus": "unverified_model_not_in_live_catalog",
+      "source": "https://openrouter.ai/api/v1/models",
+      "capabilitiesSource": "user_specification",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 0.5,
+        "output": 1
+      },
+      "internalPriceBasis": "proposed_pending_model_verification",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.65,
+        "output": 1.15
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0,
+      "outputUsdPerMillion": 0,
+      "pricingStatus": "published_free",
+      "source": "https://openrouter.ai/api/v1/models",
+      "capabilitiesSource": "openrouter_catalog",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 0.3,
+        "output": 0.6
+      },
+      "internalPriceBasis": "proposed_modality_tier",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.45,
+        "output": 0.75
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-lightning:free",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0,
+      "outputUsdPerMillion": 0,
+      "pricingStatus": "published_free",
+      "source": "https://openrouter.ai/api/v1/models",
+      "capabilitiesSource": "openrouter_catalog",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 0.3,
+        "output": 0.6
+      },
+      "internalPriceBasis": "proposed_modality_tier",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.45,
+        "output": 0.75
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "tier": "pro",
+      "inputModalities": [
+        "text",
+        "audio",
+        "image",
+        "video"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0,
+      "outputUsdPerMillion": 0,
+      "pricingStatus": "published_free",
+      "source": "https://openrouter.ai/api/v1/models",
+      "capabilitiesSource": "openrouter_catalog",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 1,
+        "output": 1.4
+      },
+      "internalPriceBasis": "proposed_modality_tier",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 1.15,
+        "output": 1.55
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "google/gemma-4-26b-a4b-it:free",
+      "tier": "pro",
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0,
+      "outputUsdPerMillion": 0,
+      "pricingStatus": "published_free",
+      "source": "https://openrouter.ai/api/v1/models",
+      "capabilitiesSource": "openrouter_catalog",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 0.8,
+        "output": 1.2
+      },
+      "internalPriceBasis": "proposed_modality_tier",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.95,
+        "output": 1.35
+      }
+    },
+    {
+      "provider": "100milionseek",
+      "model": "deepseek-v4.1-flash-free",
+      "tier": "pro",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": null,
+      "outputUsdPerMillion": null,
+      "pricingStatus": "free_quota_price_not_published",
+      "source": "https://100milionseek.top/docs",
+      "capabilitiesSource": "user_specification",
+      "ulangankuPriceUsdPerMillion": {
+        "input": 0.5,
+        "output": 1
+      },
+      "internalPriceBasis": "proposed_modality_tier",
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.65,
+        "output": 1.15
+      }
+    },
+    {
+      "provider": "coarena",
+      "model": "gpt-6-luna",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0.1,
+      "outputUsdPerMillion": 0.5,
+      "pricingStatus": "published_list_price",
+      "creditPriceUsdPerMillion": {
+        "input": 0,
+        "output": 0
+      },
+      "longPromptListPrice": {
+        "minPromptTokens": 272000,
+        "inputUsdPerMillion": 0.2,
+        "outputUsdPerMillion": 0.75
+      },
+      "source": "https://coarena.ai/api/v1/models",
+      "capabilitiesSource": "conservative_text_only_unverified",
+      "ulangankuPriceUsdPerMillion": null,
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.25,
+        "output": 0.65
+      }
+    },
+    {
+      "provider": "coarena",
+      "model": "gpt-6-1-sol",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 2,
+      "outputUsdPerMillion": 10,
+      "pricingStatus": "published_list_price",
+      "creditPriceUsdPerMillion": {
+        "input": 0,
+        "output": 0
+      },
+      "longPromptListPrice": {
+        "minPromptTokens": 272000,
+        "inputUsdPerMillion": 4,
+        "outputUsdPerMillion": 15
+      },
+      "source": "https://coarena.ai/api/v1/models",
+      "capabilitiesSource": "conservative_text_only_unverified",
+      "ulangankuPriceUsdPerMillion": null,
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 2.15,
+        "output": 10.15
+      }
+    },
+    {
+      "provider": "coarena",
+      "model": "deepseek-v4-1-flash-1017",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 0.3,
+      "outputUsdPerMillion": 1.2,
+      "pricingStatus": "published_list_price",
+      "creditPriceUsdPerMillion": {
+        "input": 0,
+        "output": 0
+      },
+      "longPromptListPrice": null,
+      "source": "https://coarena.ai/api/v1/models",
+      "capabilitiesSource": "conservative_text_only_unverified",
+      "ulangankuPriceUsdPerMillion": null,
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 0.45,
+        "output": 1.35
+      }
+    },
+    {
+      "provider": "coarena",
+      "model": "gpt-6-1-terra",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 1,
+      "outputUsdPerMillion": 5,
+      "pricingStatus": "published_list_price",
+      "creditPriceUsdPerMillion": {
+        "input": 0,
+        "output": 0
+      },
+      "longPromptListPrice": {
+        "minPromptTokens": 272000,
+        "inputUsdPerMillion": 2,
+        "outputUsdPerMillion": 7.5
+      },
+      "source": "https://coarena.ai/api/v1/models",
+      "capabilitiesSource": "conservative_text_only_unverified",
+      "ulangankuPriceUsdPerMillion": null,
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 1.15,
+        "output": 5.15
+      }
+    },
+    {
+      "provider": "coarena",
+      "model": "gpt-6-2-sol",
+      "tier": "pro",
+      "inputModalities": [
+        "text"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "inputUsdPerMillion": 2,
+      "outputUsdPerMillion": 10,
+      "pricingStatus": "published_list_price",
+      "creditPriceUsdPerMillion": {
+        "input": 0,
+        "output": 0
+      },
+      "longPromptListPrice": {
+        "minPromptTokens": 272000,
+        "inputUsdPerMillion": 4,
+        "outputUsdPerMillion": 15
+      },
+      "source": "https://coarena.ai/api/v1/models",
+      "capabilitiesSource": "conservative_text_only_unverified",
+      "ulangankuPriceUsdPerMillion": null,
+      "totalWithServiceFeeUsdPerMillion": {
+        "input": 2.15,
+        "output": 10.15
+      }
+    }
+  ],
+  "serviceFeeUsdPerMillionTokens": {
+    "input": 0.15,
+    "output": 0.15
+  },
+  "serviceFeeBasis": "Per 1M input and output tokens separately"
+}

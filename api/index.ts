@@ -1,3 +1,5 @@
+import { listUserAiModels, aiCreditStatus, listAiSessions, createAiSession, getAiMessages, deleteAiSession, sendAiMessage, dashboardContent, setHideAds, listTopupPlans, createTopupOrder, schoolAiAllocation, allocateSchoolAi, conversionClaims, chooseConversion } from "./_lib/ai-service.js";
+import { consumeFreeMcpCall } from "./_lib/ai-db.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, randomBytes } from "node:crypto";
 import { getDbHealth, q } from "./_lib/db.js";
@@ -24,7 +26,7 @@ import { GEMINI_MODEL, DOCUMENT_READER_MODELS, availableGeminiModels, geminiApiK
 import { AI_GRADED_FORMATS, gradePendingAnswersWithAi } from "./_lib/ai-grading.js";
 import { DOC_CONTEXT_TOTAL_LIMIT, formatDocsForPrompt, processAttachments, sanitizePriorDocs, type ChatDoc } from "./_lib/attachments.js";
 import { listUserImages, saveUploadedImage } from "./_lib/images.js";
-import { assertOwnImageUrl, checkoutOrder, chooseMethod, claimTrial, createOrder, startExamGeneration, generateExamBatch, getBranding, getCheckoutInfo, getOrder, getProAiConfig, isProUser, loadActiveProAiConfig, requirePro, proStatus, saveBranding, saveProAiConfig, suggestTitle } from "./_lib/pro.js";
+import { assertOwnImageUrl, checkoutOrder, quoteCheckoutPromo, chooseMethod, claimTrial, createOrder, startExamGeneration, generateExamBatch, getBranding, getCheckoutInfo, getOrder, getProAiConfig, isProUser, loadActiveProAiConfig, requirePro, proStatus, saveBranding, saveProAiConfig, suggestTitle } from "./_lib/pro.js";
 import { addSchoolMembers, getSchoolPlanDashboard, removeSchoolMember, updateSchoolPlanSettings } from "./_lib/school-plan.js";
 import {
   createGroupConversation,
@@ -507,6 +509,39 @@ async function route(ctx: Ctx) {
 
   // Semua route di bawah ini butuh login.
   const user = await requireUser(ctx.req);
+  if (a === "ai" || a === "dashboard-content") {
+    requireCookieAuth(user);
+    if (a === "dashboard-content") {
+      if (!b && method === "GET") return json(res, 200, await dashboardContent(user.id));
+      if (b === "preferences" && method === "PUT") return json(res, 200, await setHideAds(user.id, ctx.body.hideAds));
+    }
+    if (a === "ai") {
+      if (b === "topup" && c === "plans" && method === "GET") return json(res, 200, { plans: await listTopupPlans() });
+      if (b === "topup" && c === "orders" && method === "POST") {
+        await assertDistributedRateLimit(res, "ai-topup", user.id, 10);
+        return json(res, 201, await createTopupOrder(user, ctx.body.code));
+      }
+      if (b === "school" && method === "GET") return json(res, 200, await schoolAiAllocation(user));
+      if (b === "school" && method === "POST") return json(res, 200, await allocateSchoolAi(user, ctx.body.member, ctx.body.delta));
+      if (b === "conversions" && !c && method === "GET") return json(res, 200, { claims: await conversionClaims(user) });
+      if (b === "conversions" && c && method === "POST") return json(res, 200, await chooseConversion(user, c, ctx.body.choice));
+      if (b === "models" && method === "GET") return json(res, 200, await listUserAiModels(user));
+      if (b === "credits" && method === "GET") return json(res, 200, await aiCreditStatus(user));
+      if (b === "sessions" && !c && method === "GET") return json(res, 200, { sessions: await listAiSessions(user.id) });
+      if (b === "sessions" && !c && method === "POST") return json(res, 201, { session: await createAiSession(user.id) });
+      if (b === "sessions" && c && !d && method === "GET") return json(res, 200, await getAiMessages(user.id, c));
+      if (b === "sessions" && c && !d && method === "DELETE") {
+        await deleteAiSession(user.id, c);
+        return json(res, 200, { ok: true });
+      }
+      if (b === "sessions" && c && d === "messages" && method === "POST") {
+        await assertDistributedRateLimit(res, "ai-message", user.id, 30);
+        return json(res, 200, await sendAiMessage(user, c, ctx.body.content, ctx.body.attachment, ctx.body.requestId, ctx.body.model));
+      }
+    }
+    throw new HttpError(404, "Endpoint tidak ditemukan.");
+  }
+
 
   // Sesi Google bisa valid meskipun baris pengguna belum ada di database.
   // Sinkronkan pengguna sebelum route lain menulis data yang memiliki FK ke users(id).
@@ -543,6 +578,12 @@ async function route(ctx: Ctx) {
       return json(res, 201, await duplicateTemplate(user.id, b));
     }
     if (b && c === "use" && method === "POST") return json(res, 201, await useTemplate(user.id, b));
+  }
+
+  if (a === "mcp" && b === "usage" && method === "POST") {
+    if (user.authSource !== "mcp") throw new HttpError(403, "Token MCP diperlukan.");
+    if (!(await isProUser(user.id))) await consumeFreeMcpCall(user.id);
+    return json(res, 200, { ok: true });
   }
 
   if (a === "mcp" && b === "tokens") {
@@ -705,6 +746,10 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
   if (b === "ai" && c === "exam" && d === "batch" && method === "POST") return json(res, 200, await generateExamBatch(user, ctx.body.jobId, ctx.body.batchSize));
   if (b === "ai" && c === "exam" && !d && method === "POST") return json(res, 200, await startExamGeneration(user, ctx.body.prompt, ctx.body.model, ctx.body.files));
   if (b === "ai" && c === "title" && method === "POST") return json(res, 200, await suggestTitle(user, ctx.body.texts));
+  if (b === "quote" && !c && method === "POST") {
+    await assertDistributedRateLimit(res, "pro-promo-quote", user.id, 20);
+    return json(res, 200, await quoteCheckoutPromo(ctx.body.plan, ctx.body.promoCode));
+  }
   if (b === "checkout-info" && !c && method === "GET") return json(res, 200, await getCheckoutInfo(user));
   if (b === "orders" && c === "checkout" && !d && method === "POST") {
     await assertDistributedRateLimit(res, "pro-checkout", user.id, 10);
@@ -712,6 +757,8 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
       res,
       200,
       await checkoutOrder(user, ctx.body.plan, ctx.body.method, {
+        expectedPrice: ctx.body.expectedPrice,
+        promoCode: ctx.body.promoCode,
         schoolName: ctx.body.schoolName,
         fullName: ctx.body.fullName,
         phone: ctx.body.phone,
@@ -729,6 +776,8 @@ async function proRoutes(ctx: Ctx, user: SessionUser) {
       res,
       200,
       await chooseMethod(user, c, ctx.body.method, ctx.body.plan, {
+        expectedPrice: ctx.body.expectedPrice,
+        promoCode: ctx.body.promoCode,
         schoolName: ctx.body.schoolName,
         fullName: ctx.body.fullName,
         phone: ctx.body.phone,
