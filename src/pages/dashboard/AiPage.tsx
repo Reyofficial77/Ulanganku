@@ -42,6 +42,7 @@ export default function AiPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [credits, setCredits] = useState<Credits | null>(null);
   const [input, setInput] = useState("");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const [attachment, setAttachment] = useState<{ name: string; displayName: string; mimeType: string; data: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const requestRef = useRef<{ fingerprint: string; id: string } | null>(null);
@@ -234,7 +235,21 @@ export default function AiPage() {
           <AiBilling school={credits.school} />
         </div>}
         <div className={messages.length ? "ai-messages" : "ai-empty"}>
-          {messages.length === 0 ? <h1>{t("Apa yang bisa saya bantu?", "How can I help you?")}</h1> :
+          {messages.length === 0 ? <div className="ai-welcome">
+            <div className="ai-welcome-icon" aria-hidden="true"><Icon name="sparkle" size={24} /></div>
+            <p className="ai-welcome-eyebrow">{t("ASISTEN PEMBELAJARAN", "LEARNING ASSISTANT")}</p>
+            <h1>{t("Apa yang bisa saya bantu?", "How can I help you?")}</h1>
+            <p className="ai-welcome-description">{t("Rancang materi, susun soal, dan siapkan penilaian untuk kelasmu.", "Plan lessons, write questions, and prepare assessments for your class.")}</p>
+            <div className="ai-starter-prompts" aria-label={t("Mulai dengan contoh", "Start with an example")}>
+              {prompts.map((prompt) => {
+                const label = prompt.trim();
+                return <button type="button" key={prompt} onClick={() => {
+                  setInput(prompt);
+                  composerRef.current?.focus();
+                }}>{label}<Icon name="arrow" size={15} /></button>;
+              })}
+            </div>
+          </div> :
             messages.map((m, i) => <div className={`ai-message ai-message-${m.role}`} key={i}>
               <strong>{m.role === "user" ? t("Anda", "You") : "Ulanganku AI"}</strong>
               <MarkdownContent content={m.content} />
@@ -242,7 +257,7 @@ export default function AiPage() {
         </div>
         {error && <p className="notice notice-danger" role="alert">{error}</p>}
         <form className="ai-composer" onSubmit={(e) => void send(e)}>
-          <textarea aria-label={t("Pesan untuk AI", "Message to AI")} placeholder={t("Tulis pesan...", "Message...")} maxLength={6000} value={input} onChange={(e) => setInput(e.target.value)} />
+          <textarea ref={composerRef} aria-label={t("Pesan untuk AI", "Message to AI")} placeholder={t("Tulis pesan...", "Message...")} maxLength={6000} value={input} onChange={(e) => setInput(e.target.value)} />
           {attachment && <button type="button" className="btn btn-secondary" onClick={() => setAttachment(null)}>{attachment.displayName} ×</button>}
           <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(e) => { void attachFile(e.target.files?.[0]); e.target.value = ""; }} />
           <div className="ai-model-picker" ref={modelPickerRef}>

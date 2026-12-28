@@ -55,8 +55,17 @@
 .ai-credit progress { grid-column: 1 / -1; width: 100%; height: 7px; accent-color: var(--brand); }
 .ai-credit small { color: var(--muted); }
 .ai-credit .ai-billing { grid-column: 1 / -1; }
-.ai-empty { flex: 1; display: grid; place-items: center; min-height: 260px; padding: 24px; }
-.ai-empty h1 { font-size: clamp(22px, 3vw, 34px); font-weight: 650; text-align: center; letter-spacing: -.04em; }
+.ai-empty { flex: 1; display: grid; place-items: center; min-height: 320px; padding: 32px 24px; }
+.ai-welcome { width: min(100%, 720px); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.ai-welcome-icon { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 18px; border: 1px solid color-mix(in srgb, var(--brand) 24%, var(--line)); border-radius: 18px; background: var(--brand-soft); color: var(--brand); }
+.ai-welcome-eyebrow { margin: 0 0 8px; color: var(--brand); font-size: 11px; font-weight: 800; letter-spacing: .12em; }
+.ai-welcome h1 { margin: 0; font-size: clamp(24px, 3.4vw, 38px); line-height: 1.12; font-weight: 700; text-align: center; letter-spacing: -.045em; }
+.ai-welcome-description { max-width: 480px; margin: 12px 0 24px; color: var(--muted); font-size: 15px; line-height: 1.55; }
+.ai-starter-prompts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: min(100%, 620px); text-align: left; }
+.ai-starter-prompts button { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
+.ai-starter-prompts button:hover { transform: translateY(-1px); border-color: var(--brand); background: var(--brand-soft); }
+.ai-starter-prompts button svg { flex: none; color: var(--brand); }
+.ai-starter-prompts button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .ai-messages {
   flex: 1;
   min-height: 260px;
@@ -138,6 +147,9 @@
   .ai-history > button:not(.btn) { grid-column: 1 / -1; }
   .ai-history button.btn { justify-self: start; }
   .ai-messages { max-height: 55dvh; padding: 16px 2px; }
+  .ai-empty { min-height: 280px; padding: 24px 4px; }
+  .ai-starter-prompts { grid-template-columns: 1fr; gap: 8px; }
+  .ai-starter-prompts button { min-height: 48px; }
   .ai-composer { position: sticky; bottom: 4px; border-radius: 16px; padding: 10px; }
   .ai-composer textarea { min-height: 68px; }
   .ai-service-status { align-items: flex-start; flex-direction: column; }
