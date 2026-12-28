@@ -16,7 +16,7 @@ import { Brand, Icon } from "../../components/Icon";
 import { api, type Exam, type User } from "../../lib/api";
 import { usePreferences } from "../../lib/preferences";
 import { Link, navigate, useLocation } from "../../lib/router";
-import DeferredChatbot from "../../components/DeferredChatbot";
+import DashboardNotices from "../../components/DashboardNotices";
 import ProCard from "./ProCard";
 
 const SIDEBAR_WIDTH_KEY = "ulanganku_dashboard_sidebar_width";
@@ -513,6 +513,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
     { to: "/dashboard/template", label: t("Template soal", "Templates"), icon: "book", match: (p: string) => p === "/template" || p.startsWith("/template/") || p === "/dashboard/template" || p.startsWith("/dashboard/template/"), badge: 0 },
     { to: "/dashboard/hasil", label: t("Hasil & Analitik", "Results & Analytics"), icon: "chart", match: (p: string) => p.startsWith("/dashboard/hasil"), badge: 0 },
     { to: "/dashboard/chat", label: t("Chat", "Chat"), icon: "message", match: (p: string) => p.startsWith("/dashboard/chat"), badge: unreadChatCount },
+    { to: "/dashboard/ai", label: "AI", icon: "sparkle", match: (p: string) => p.startsWith("/dashboard/ai"), badge: 0 },
     { to: "/dashboard/pro", label: t("Fitur PRO", "PRO Features"), icon: "sparkle", match: (p: string) => p.startsWith("/dashboard/pro"), badge: 0 },
   ] as const;
 
@@ -814,7 +815,7 @@ export function Shell({ user, onLogout, children }: { user: User; onLogout: () =
             {toast}
           </div>
         )}
-        {!isChatRoute && <DeferredChatbot context="dashboard" />}
+        <DashboardNotices />
       </div>
     </Ctx.Provider>
   );

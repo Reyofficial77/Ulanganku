@@ -23,6 +23,7 @@ const ProSettings = lazy(() => import("./ProSettings"));
 const Results = lazy(() => import("./Results"));
 const Settings = lazy(() => import("./Settings"));
 const Chat = lazy(() => import("./Chat"));
+const AiPage = lazy(() => import("./AiPage"));
 const TemplateCatalogView = lazy(() => import("../TemplateCatalog").then((mod) => ({ default: mod.TemplateCatalogView })));
 
 function DashboardPageFallback({ section, hasId }: { section?: string; hasId: boolean }) {
@@ -92,6 +93,7 @@ export default function DashboardApp({ segments }: { segments: string[] }) {
   else if (section === "ulangan" && !extra) page = id ? <Editor key={id} id={id} /> : <ExamList mode="exams" />;
   else if (section === "hasil" && !extra) page = id ? <Results key={id} id={id} /> : <ExamList mode="results" />;
   else if (section === "template" && !extra) page = <TemplateCatalogView slug={id} embedded />;
+  else if (section === "ai" && !id) page = <AiPage />;
   else if (section === "chat" && !extra) page = <Chat conversationId={id} />;
   else if (section === "pro" && !id) page = <ProSettings />;
   else if (section === "pengaturan" && !id) page = <Settings />;

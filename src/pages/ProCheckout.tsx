@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Brand, Icon } from "../components/Icon";
+import PaymentWindow from "../components/PaymentWindow";
 import { CheckoutSkeleton, PageSkeleton } from "../components/Skeleton";
 import { useAuth } from "../lib/auth";
-import { api, type ProCheckoutInfo, type ProOrder, type ProPlanCode, type ProPlanOption } from "../lib/api";
+import { api, ApiError, type ProCheckoutInfo, type ProOrder, type ProPlanCode, type ProPlanOption } from "../lib/api";
 import { formatDateShort, formatNumber } from "../lib/format";
 import { useApi, useTitle } from "../lib/hooks";
 import { usePreferences } from "../lib/preferences";
@@ -66,6 +67,11 @@ export default function ProCheckout() {
   const [phone, setPhone] = useState("");
   const [schoolName, setSchoolName] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promoQuote, setPromoQuote] = useState<(ProPlanOption & { promoCode: string }) | null>(null);
+  const [promoError, setPromoError] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const promoRequest = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ fullName?: string; phone?: string }>({});
   const fullNameRef = useRef<HTMLInputElement>(null);
@@ -76,6 +82,7 @@ export default function ProCheckout() {
     planLabel: string;
     priceIdr: number;
     methodLabel: string;
+    expiresAt: string;
   } | null>(null);
 
   useEffect(() => {
@@ -86,7 +93,7 @@ export default function ProCheckout() {
     if (user?.name && !fullName) setFullName(user.name);
   }, [user?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data: checkoutInfo, error: infoError, loading: infoLoading } = useApi<ProCheckoutInfo>(
+  const { data: checkoutInfo, error: infoError, loading: infoLoading, reload: reloadCheckout } = useApi<ProCheckoutInfo>(
     user ? "/pro/checkout-info" : null,
   );
   const { data: legacyData, error: legacyError, loading: legacyLoading } = useApi<{ order: ProOrder }>(
@@ -122,7 +129,34 @@ export default function ProCheckout() {
     const cycle = p.billingCycle ?? (p.code.endsWith("_yearly") ? "yearly" : "monthly");
     return planTier === "school" && cycle === billingCycle;
   });
-  const activePlan = allPlans.find((p) => p.code === selectedPlan) ?? visiblePlans[0] ?? null;
+  const baseActivePlan = allPlans.find((p) => p.code === selectedPlan) ?? visiblePlans[0] ?? null;
+  const appliedPromo = promoQuote?.code === baseActivePlan?.code ? promoQuote : null;
+  const activePlan = baseActivePlan ? { ...baseActivePlan, ...(appliedPromo ?? {}) } : null;
+
+  useEffect(() => {
+    promoRequest.current += 1;
+    setPromoQuote(null);
+    setPromoError("");
+    setPromoBusy(false);
+  }, [selectedPlan]);
+
+  async function applyPromo() {
+    if (!baseActivePlan || !promoInput.trim()) return;
+    const request = ++promoRequest.current;
+    setPromoBusy(true);
+    setPromoError("");
+    setPromoQuote(null);
+    try {
+      const quote = await api<ProPlanOption & { promoCode: string }>("/pro/quote", {
+        body: { plan: baseActivePlan.code, promoCode: promoInput.trim() },
+      });
+      if (request === promoRequest.current) setPromoQuote(quote);
+    } catch (error) {
+      if (request === promoRequest.current) setPromoError((error as Error).message);
+    } finally {
+      if (request === promoRequest.current) setPromoBusy(false);
+    }
+  }
   const adminWhatsappReady = checkoutInfo ? checkoutInfo.adminWhatsappReady : legacyOrder ? legacyOrder.adminWhatsappReady : true;
   const isSchoolPlan = Boolean(activePlan && (activePlan.tier === "school" || activePlan.code.startsWith("school_")));
 
@@ -180,6 +214,10 @@ export default function ProCheckout() {
   async function completePayment(e?: React.FormEvent) {
     e?.preventDefault();
     if (!activePlan || !selectedMethod) return;
+    if (promoInput.trim() && !appliedPromo) {
+      setPromoError(t("Terapkan atau hapus kode promo sebelum melanjutkan.", "Apply or remove the promo code before continuing."));
+      return;
+    }
     const trimmedName = fullName.trim().replace(/\s+/g, " ");
     const trimmedPhone = phone.trim();
     const digits = trimmedPhone.replace(/\D/g, "");
@@ -204,24 +242,30 @@ export default function ProCheckout() {
     try {
       let waUrl = "";
       let orderCode = "";
+      let expiresAt = "";
       if (legacyOrderId && legacyOrder && (legacyOrder.status === "pending" || legacyOrder.status === "waiting_payment")) {
-        const res = await api<{ waUrl: string }>(`/pro/orders/${encodeURIComponent(legacyOrderId)}/method`, {
+        const res = await api<{ waUrl: string; expiresAt: string }>(`/pro/orders/${encodeURIComponent(legacyOrderId)}/method`, {
           method: "POST",
           body: {
             method: selectedMethod,
             plan: activePlan.code,
+            expectedPrice: activePlan.priceIdr,
+            promoCode: appliedPromo?.promoCode,
             fullName: trimmedName,
             phone: trimmedPhone,
             schoolName: isSchoolPlan ? schoolName.trim() : undefined,
           },
         });
         waUrl = res.waUrl;
+        expiresAt = res.expiresAt;
         orderCode = legacyOrderId.slice(0, 8).toUpperCase();
       } else {
-        const res = await api<{ id: string; orderCode: string; waUrl: string }>("/pro/orders/checkout", {
+        const res = await api<{ id: string; orderCode: string; waUrl: string; order: { expiresAt: string } }>("/pro/orders/checkout", {
           method: "POST",
           body: {
             plan: activePlan.code,
+            expectedPrice: activePlan.priceIdr,
+            promoCode: appliedPromo?.promoCode,
             method: selectedMethod,
             fullName: trimmedName,
             phone: trimmedPhone,
@@ -230,6 +274,7 @@ export default function ProCheckout() {
         });
         waUrl = res.waUrl;
         orderCode = res.orderCode;
+        expiresAt = res.order.expiresAt;
       }
       if (!waUrl.startsWith("https://wa.me/")) {
         throw new Error(t("Tautan WhatsApp admin tidak valid.", "Invalid admin WhatsApp URL."));
@@ -240,11 +285,13 @@ export default function ProCheckout() {
         planLabel: planDisplayLabel(activePlan),
         priceIdr: activePlan.priceIdr,
         methodLabel: METHOD_LABEL[selectedMethod],
+        expiresAt,
       });
       setSubmitting(false);
       window.location.assign(waUrl);
     } catch (err) {
       setNotice((err as Error).message);
+      if (err instanceof ApiError && err.status === 409) void reloadCheckout();
       setSubmitting(false);
     }
   }
@@ -254,7 +301,7 @@ export default function ProCheckout() {
   }
 
   const isLegacyDone = legacyOrder?.status === "done";
-  const isLegacyCancelled = legacyOrder?.status === "cancelled";
+  const isLegacyCancelled = legacyOrder?.status === "cancelled" || legacyOrder?.status === "expired";
   const pageLoading = infoLoading && !checkoutInfo && (!legacyOrderId || legacyLoading);
 
   const highlights = activePlan
@@ -284,15 +331,19 @@ export default function ProCheckout() {
           {
             icon: "sparkle" as const,
             text: t(
-              "Semua guru mendapat generator 200 soal AI & akses MCP",
-              "Every member gets the 200-question AI generator & MCP access",
+              "Akses Ulanganku AI PAYG dengan alokasi kredit per guru dan akses MCP",
+              "Ulanganku AI PAYG with per-teacher credit allocation and MCP access",
             ),
           },
         ]
       : [
           {
             icon: "sparkle" as const,
-            text: t("Buat hingga 200 soal otomatis dari materi & lampiran AI", "Generate up to 200 exam questions from AI & attachments"),
+            text: t(`Ulanganku AI · ${activePlan.isLifetime ? "10.000" : activePlan.code === "3_months" ? "5.000" : "3.000"} kredit harian`, `Ulanganku AI · ${activePlan.isLifetime ? "10,000" : activePlan.code === "3_months" ? "5,000" : "3,000"} daily credits`),
+          },
+          {
+            icon: "file" as const,
+            text: t("Susun soal, kisi-kisi dan pembahasan dari materi pendidikan", "Create questions, blueprints and explanations from educational materials"),
           },
           {
             icon: "image" as const,
@@ -300,7 +351,7 @@ export default function ProCheckout() {
           },
           {
             icon: "bolt" as const,
-            text: t("Bebas pilih model Gemini & atur topik asisten AI", "Choose Gemini models & configure custom AI assistant topics"),
+            text: t("Generator hingga 200 soal sesuai akses PRO", "Generate up to 200 questions with PRO access"),
           },
           {
             icon: "code" as const,
@@ -354,7 +405,9 @@ export default function ProCheckout() {
           <div className="panel checkout-state-panel">
             <div className="notice notice-danger" role="alert">
               <Icon name="alert" size={16} />
-              <span>{t("Pesanan ini dibatalkan. Buat pesanan baru di bawah.", "This order was cancelled. Create a new order below.")}</span>
+              <span>{legacyOrder?.status === "expired"
+                ? t("Sesi pembayaran sudah berakhir. Buat pesanan baru.", "Payment session expired. Create a new order.")
+                : t("Pesanan ini dibatalkan. Buat pesanan baru di bawah.", "This order was cancelled. Create a new order below.")}</span>
             </div>
             <button type="button" className="btn btn-primary" onClick={() => navigate("/unlockpro", { replace: true })}>
               {t("Buat pesanan baru", "Create new order")}
@@ -471,7 +524,11 @@ export default function ProCheckout() {
                           <span>{planSubtitle(plan)}</span>
                         </div>
                         <div className="checkout-plan-right-meta">
-                          <div className="checkout-plan-price">Rp {formatNumber(plan.priceIdr)}</div>
+                          <div className="checkout-plan-price">
+                            {Boolean(plan.discountAmountIdr) && <del>Rp {formatNumber(plan.basePriceIdr)}</del>}
+                            {" "}Rp {formatNumber(plan.priceIdr)}
+                            {plan.discountLabel && <small>{plan.discountLabel}</small>}
+                          </div>
                           {selected && (
                             <span className="pay-check-dot" aria-hidden="true">
                               <Icon name="check" size={11} />
@@ -640,10 +697,36 @@ export default function ProCheckout() {
                       </ul>
                     </div>
 
+                    {isSchoolPlan && <p className="notice">{t(
+                      "Jika PRO Individual aktif beralih ke School, Anda dapat memilih refund 65% dari harga pembelian penuh atau konversi seluruh harga ke kredit AI. Hubungi admin dalam 7 hari untuk refund.",
+                      "When an active Individual PRO account moves to School, choose a 65% refund of the full purchase price or convert the full price to AI credits. Contact admin within 7 days for a refund."
+                    )}</p>}
+
+                    <div className="field" style={{ marginBottom: 12 }}>
+                      <label htmlFor="checkout-promo">{t("Kode promo", "Promo code")}</label>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <input id="checkout-promo" className="plain-input" maxLength={32} value={promoInput}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void applyPromo(); } }}
+                          onChange={(e) => {
+                            promoRequest.current += 1;
+                            setPromoInput(e.target.value.toUpperCase());
+                            setPromoQuote(null);
+                            setPromoError("");
+                            setPromoBusy(false);
+                          }} placeholder="HEMAT10" />
+                        <button type="button" className="btn btn-outline" disabled={promoBusy || !promoInput.trim()}
+                          onClick={() => void applyPromo()}>{promoBusy ? t("Memeriksa...", "Checking...") : t("Terapkan", "Apply")}</button>
+                      </div>
+                      {appliedPromo && <p role="status">{t("Kode diterapkan", "Code applied")}: {appliedPromo.promoCode}
+                        {" "}<button type="button" className="btn btn-outline btn-sm" onClick={() => {
+                          setPromoQuote(null); setPromoInput(""); setPromoError("");
+                        }}>{t("Hapus", "Remove")}</button></p>}
+                      {promoError && <p role="alert">{promoError}</p>}
+                    </div>
                     <div className="checkout-totals">
                       <div>
                         <span>{priceRowLabel(activePlan)}</span>
-                        <span>Rp {formatNumber(activePlan.priceIdr)}</span>
+                        <span>Rp {formatNumber(activePlan.basePriceIdr ?? activePlan.priceIdr)}</span>
                       </div>
                       <div>
                         <span>{t("Akun Google", "Google account")}</span>
@@ -653,6 +736,10 @@ export default function ProCheckout() {
                         <span>{t("Metode", "Method")}</span>
                         <span>{METHOD_LABEL[selectedMethod]}</span>
                       </div>
+                      {Boolean(activePlan.discountAmountIdr) && <div>
+                        <span>{activePlan.discountLabel || t("Diskon", "Discount")}</span>
+                        <span>− Rp {formatNumber(activePlan.discountAmountIdr)}</span>
+                      </div>}
                       <div className="checkout-total-due">
                         <strong>{t("Jatuh tempo hari ini", "Due today")}</strong>
                         <strong>Rp {formatNumber(activePlan.priceIdr)}</strong>
@@ -690,15 +777,9 @@ export default function ProCheckout() {
                           `Order ${submitted.orderCode} (${submitted.planLabel} · Rp ${formatNumber(submitted.priceIdr)} via ${submitted.methodLabel}) has been recorded.`,
                         )}
                       </div>
-                      <a
-                        href={submitted.waUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-outline btn-sm"
-                        style={{ marginTop: 8 }}
-                      >
+                      <PaymentWindow expiresAt={submitted.expiresAt} href={submitted.waUrl} className="btn btn-outline btn-sm">
                         <Icon name="external" size={14} /> {t("Buka WhatsApp Admin", "Open Admin WhatsApp")}
-                      </a>
+                      </PaymentWindow>
                     </div>
                   </div>
                 )}

@@ -183,6 +183,11 @@ async function checkPrimaryThresholdIfConfigured(): Promise<boolean> {
   return false;
 }
 
+// Dashboard notices are stored only in the alternate database.
+export async function altQuery<T = Row>(text: string, params: unknown[] = []): Promise<T[]> {
+  return (await getClientFor("alt").query(text, params)) as unknown as T[];
+}
+
 /** Jalankan query dengan placeholder $1, $2, ... dan fallback otomatis ke ALT_DATABASE_URL jika DB utama penuh. */
 export async function q<T = Row>(text: string, params: unknown[] = []): Promise<T[]> {
   let target = resolveInitialTarget();
@@ -356,6 +361,7 @@ const SCHEMA = [
   `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS plan_label TEXT`,
   `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS price_idr INT`,
   `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS duration_days INT`,
+  `ALTER TABLE pro_orders ADD COLUMN IF NOT EXISTS promo_code TEXT`,
   `CREATE INDEX IF NOT EXISTS pro_orders_user_idx ON pro_orders (user_id, status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS pro_trials (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
