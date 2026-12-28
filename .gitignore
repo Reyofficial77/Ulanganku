@@ -20,3 +20,6 @@ logs/
 # beside it.
 /.plugins/
 /.opencode-skills/
+
+# Local FigCraft AI chat demo design
+ulanganku.figcraft
