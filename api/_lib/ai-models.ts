@@ -1,4 +1,4 @@
-import catalog from "../../data/ai-model-pricing.json";
+import catalog from "../../data/ai-model-pricing.json" with { type: "json" };
 import { HttpError } from "./http.js";
 
 export type AiModel = (typeof catalog.models)[number];
