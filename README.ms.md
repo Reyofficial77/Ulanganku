@@ -41,3 +41,7 @@ Untuk panduan pemasangan tempatan, pemboleh ubah persekitaran, Google OAuth, pan
 
 - [SETUP.md](./SETUP.md) - Panduan pemasangan tempatan, pemboleh ubah persekitaran, Neon Postgres, Google OAuth, dan Vercel.
 - [mcp/README.md](./mcp/README.md) - Panduan penyambungan Remote MCP (`/api/mcp`) dan Local stdio MCP.
+
+## Ulanganku AI
+
+Rujuk [AI_SETUP.md](./AI_SETUP.md) untuk pangkalan data AI berasingan, harga model, migrasi dan ujian setempat.

@@ -1,3 +1,5 @@
+import { activeProDiscounts, quoteProPlan, verifyProQuote } from "./discounts.js";
+import { applyProDiscount } from "./discount-math.js";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { VercelRequest } from "@vercel/node";
 import { q } from "./db.js";
@@ -15,6 +17,10 @@ export const TRIAL_DAYS = 30;
 // Tanggal hari ini di zona waktu Indonesia (WIB).
 const TODAY = "(now() AT TIME ZONE 'Asia/Jakarta')::date";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAYMENT_WINDOW_MS = 30 * 60 * 1000;
+function paymentDeadline(createdAt: string): string {
+  return new Date(new Date(createdAt).getTime() + PAYMENT_WINDOW_MS).toISOString();
+}
 const METHODS: Record<string, string> = { dana: "DANA", gopay: "GoPay" };
 
 export type ProPlanCode =
@@ -202,7 +208,7 @@ function buildWhatsappUrl(
   opts: { schoolName?: string; customerName?: string; customerPhone?: string } = {},
 ): string {
   const shortCode = orderId.slice(0, 8).toUpperCase();
-  const price = plan ? plan.priceIdr : fallbackPrice;
+  const price = fallbackPrice ?? plan?.priceIdr ?? null;
   const isSchool = plan?.tier === "school";
   const buyerName = opts.customerName || user.name || "-";
   const schoolName = opts.schoolName || "";
@@ -275,8 +281,9 @@ export async function getProSummary(user: SessionUser) {
 
 export async function getCheckoutInfo(user: SessionUser) {
   const summary = await getProSummary(user);
+  const rules = await activeProDiscounts();
   return {
-    plans: PRO_PLAN_LIST,
+    plans: PRO_PLAN_LIST.map((plan) => ({ ...plan, ...applyProDiscount(plan.priceIdr, plan.code, rules) })),
     methods: Object.entries(METHODS).map(([code, label]) => ({ code, label })),
     adminWhatsappReady: adminNumber().length > 0,
     proActive: summary.active,
@@ -319,7 +326,7 @@ export async function claimTrial(user: SessionUser, req: VercelRequest) {
 export async function createOrder(user: SessionUser) {
   // Pesanan "pending" yang sudah ada dipakai ulang, supaya tidak menumpuk.
   const [existing] = await q(
-    "SELECT id FROM pro_orders WHERE user_id = $1 AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
+    "SELECT id FROM pro_orders WHERE user_id = $1 AND status = 'pending' AND created_at + interval '30 minutes' > now() ORDER BY created_at DESC LIMIT 1",
     [user.id],
   );
   if (existing) return { id: existing.id as string };
@@ -330,14 +337,22 @@ export async function createOrder(user: SessionUser) {
   return { id: row.id as string };
 }
 
+export async function quoteCheckoutPromo(planInput: unknown, promoCode: unknown) {
+  const plan = resolvePlan(planInput);
+  if (!plan) throw new HttpError(400, "Paket PRO tidak valid.");
+  return quoteProPlan(plan, promoCode);
+}
+
 export async function checkoutOrder(
   user: SessionUser,
   planInput: unknown,
   methodInput: unknown,
-  opts: { schoolName?: unknown; fullName?: unknown; phone?: unknown } = {},
+  opts: { schoolName?: unknown; fullName?: unknown; phone?: unknown; expectedPrice?: unknown; promoCode?: unknown } = {},
 ) {
-  const plan = resolvePlan(planInput);
-  if (!plan) throw new HttpError(400, "Pilih paket PRO yang tersedia terlebih dahulu.");
+  const basePlan = resolvePlan(planInput);
+  if (!basePlan) throw new HttpError(400, "Pilih paket PRO yang tersedia terlebih dahulu.");
+  const plan = await quoteProPlan(basePlan, opts.promoCode);
+  verifyProQuote(opts.expectedPrice, plan.priceIdr);
   const methodKey = typeof methodInput === "string" ? methodInput.trim().toLowerCase() : "";
   const methodLabel = METHODS[methodKey];
   if (!methodLabel) throw new HttpError(400, "Metode pembayaran hanya DANA atau GoPay.");
@@ -356,7 +371,7 @@ export async function checkoutOrder(
       : "";
 
   const [existing] = await q(
-    "SELECT id FROM pro_orders WHERE user_id = $1 AND status IN ('pending', 'waiting_payment') ORDER BY created_at DESC LIMIT 1",
+    "SELECT id FROM pro_orders WHERE user_id = $1 AND status IN ('pending', 'waiting_payment') AND created_at + interval '30 minutes' > now() ORDER BY created_at DESC LIMIT 1",
     [user.id],
   );
   const [row] = existing
@@ -374,8 +389,9 @@ export async function checkoutOrder(
                 school_name = $10,
                 customer_name = $11,
                 customer_phone = $12,
+                promo_code = $14,
                 updated_at = now()
-          WHERE id = $1 AND user_id = $13
+          WHERE id = $1 AND user_id = $13 AND status IN ('pending','waiting_payment') AND created_at + interval '30 minutes' > now()
           RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone, created_at`,
         [
           existing.id,
@@ -391,11 +407,12 @@ export async function checkoutOrder(
           customerName,
           customerPhone,
           user.id,
+          plan.promoCode,
         ],
       )
     : await q(
-        `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone)
-         VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        `INSERT INTO pro_orders (user_id, email, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone, promo_code)
+         VALUES ($1, $2, 'waiting_payment', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING id, status, payment_method, plan_code, plan_label, price_idr, duration_days, plan_tier, max_seats, school_name, customer_name, customer_phone, created_at`,
         [
           user.id,
@@ -410,9 +427,11 @@ export async function checkoutOrder(
           schoolName,
           customerName,
           customerPhone,
+          plan.promoCode,
         ],
       );
 
+  if (!row) throw new HttpError(409, "Sesi pembayaran berakhir. Buat pesanan baru.");
   const id = row.id as string;
   const waUrl = buildWhatsappUrl(number, user, id, methodLabel, plan, plan.priceIdr, {
     schoolName,
@@ -438,6 +457,7 @@ export async function checkoutOrder(
       customerPhone: (row.customer_phone as string | undefined) ?? "",
       email: user.email,
       createdAt: row.created_at as string,
+      expiresAt: paymentDeadline(row.created_at as string),
       adminWhatsappReady: true,
     },
   };
@@ -454,7 +474,8 @@ export async function getOrder(user: SessionUser, id: string) {
   return {
     order: {
       id: row.id as string,
-      status: row.status as string,
+      status: ["pending", "waiting_payment"].includes(String(row.status)) &&
+        Date.now() >= new Date(paymentDeadline(row.created_at as string)).getTime() ? "expired" : row.status as string,
       paymentMethod: (row.payment_method as string | null) ?? null,
       planCode: (row.plan_code as ProPlanCode | null) ?? null,
       planLabel: (row.plan_label as string | null) ?? null,
@@ -466,6 +487,7 @@ export async function getOrder(user: SessionUser, id: string) {
       customerPhone: (row.customer_phone as string | undefined) ?? "",
       email: user.email,
       createdAt: row.created_at as string,
+      expiresAt: paymentDeadline(row.created_at as string),
       priceIdr: savedPrice ?? readPrice(),
       adminWhatsappReady: adminNumber().length > 0,
     },
@@ -477,7 +499,7 @@ export async function chooseMethod(
   id: string,
   method: unknown,
   planInput?: unknown,
-  opts: { schoolName?: unknown; fullName?: unknown; phone?: unknown } = {},
+  opts: { schoolName?: unknown; fullName?: unknown; phone?: unknown; expectedPrice?: unknown; promoCode?: unknown } = {},
 ) {
   assertOrderId(id);
   const methodKey = typeof method === "string" ? method.trim().toLowerCase() : "";
@@ -486,10 +508,13 @@ export async function chooseMethod(
   const number = adminNumber();
   if (!number) throw new HttpError(503, "Nomor WhatsApp admin belum diatur. Hubungi pengelola Ulanganku.");
 
-  const plan = planInput !== undefined && planInput !== null && planInput !== "" ? resolvePlan(planInput) : null;
-  if (planInput !== undefined && planInput !== null && planInput !== "" && !plan) {
+  const basePlan = planInput !== undefined && planInput !== null && planInput !== "" ? resolvePlan(planInput) : null;
+  if (planInput !== undefined && planInput !== null && planInput !== "" && !basePlan) {
     throw new HttpError(400, "Paket PRO tidak valid.");
   }
+  const plan = basePlan ? await quoteProPlan(basePlan, opts.promoCode) : null;
+  if (!plan && opts.promoCode) throw new HttpError(400, "Pilih paket untuk menggunakan kode promo.");
+  if (plan) verifyProQuote(opts.expectedPrice, plan.priceIdr);
 
   const customerName = sanitizeCustomerName(opts.fullName);
   if (opts.fullName !== undefined && customerName.length < 2) {
@@ -512,10 +537,11 @@ export async function chooseMethod(
                 school_name = CASE WHEN $10 <> '' THEN $10 ELSE school_name END,
                 customer_name = CASE WHEN $11 <> '' THEN $11 ELSE customer_name END,
                 customer_phone = CASE WHEN $12 <> '' THEN $12 ELSE customer_phone END,
+                promo_code = $13,
                 status = 'waiting_payment',
                 updated_at = now()
-          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
-          RETURNING id, plan_code, price_idr, school_name, customer_name, customer_phone`,
+          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment') AND created_at + interval '30 minutes' > now()
+          RETURNING id, plan_code, price_idr, school_name, customer_name, customer_phone, created_at`,
         [
           id,
           user.id,
@@ -529,6 +555,7 @@ export async function chooseMethod(
           plan.tier === "school" ? schoolName : "",
           customerName,
           customerPhone,
+          plan.promoCode,
         ],
       )
     : await q(
@@ -538,8 +565,8 @@ export async function chooseMethod(
                 customer_phone = CASE WHEN $5 <> '' THEN $5 ELSE customer_phone END,
                 status = 'waiting_payment',
                 updated_at = now()
-          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment')
-          RETURNING id, plan_code, price_idr, school_name, customer_name, customer_phone`,
+          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'waiting_payment') AND created_at + interval '30 minutes' > now()
+          RETURNING id, plan_code, price_idr, school_name, customer_name, customer_phone, created_at`,
         [id, user.id, label, customerName, customerPhone],
       );
   if (!row) throw new HttpError(409, "Pesanan ini sudah tidak aktif. Buat pesanan baru dari dashboard.");
@@ -547,6 +574,7 @@ export async function chooseMethod(
   const activePlan = plan ?? resolvePlan(row.plan_code);
   const fallbackPrice = row.price_idr !== null && row.price_idr !== undefined ? Number(row.price_idr) : readPrice();
   return {
+    expiresAt: paymentDeadline(row.created_at as string),
     waUrl: buildWhatsappUrl(number, user, id, label, activePlan, fallbackPrice, {
       schoolName: String(row.school_name ?? ""),
       customerName: String(row.customer_name ?? ""),

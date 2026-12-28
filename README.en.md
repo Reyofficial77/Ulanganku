@@ -63,3 +63,7 @@ Each question carries a weight of `1-100`, an optional image (stored in Postgres
 
 - [SETUP.md](./SETUP.md) - Local setup, environment variables, Neon DB, Google OAuth, Gemini API, and Vercel deployment.
 - [mcp/README.md](./mcp/README.md) - Connecting Remote MCP (`/api/mcp`) and Local stdio MCP to AI clients.
+
+## Ulanganku AI
+
+See [AI_SETUP.md](./AI_SETUP.md) for the separate AI database, model pricing, migrations, and local tests.

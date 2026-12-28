@@ -364,6 +364,9 @@ export type ProPlanCode =
   | "school_pro_max_yearly";
 
 export type ProPlanOption = {
+  basePriceIdr?: number;
+  discountAmountIdr?: number;
+  discountLabel?: string | null;
   code: ProPlanCode;
   label: string;
   labelEn: string;
@@ -388,7 +391,7 @@ export type ProCheckoutInfo = {
 
 export type ProOrder = {
   id: string;
-  status: "pending" | "waiting_payment" | "done" | "cancelled";
+  status: "pending" | "waiting_payment" | "done" | "cancelled" | "expired";
   paymentMethod: string | null;
   planCode?: ProPlanCode | null;
   planLabel?: string | null;
@@ -400,6 +403,7 @@ export type ProOrder = {
   customerPhone?: string;
   email: string;
   createdAt: string;
+  expiresAt?: string;
   priceIdr: number | null;
   adminWhatsappReady: boolean;
 };
