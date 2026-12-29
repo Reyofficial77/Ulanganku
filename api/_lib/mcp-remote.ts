@@ -1,7 +1,7 @@
 import { consumeFreeMcpCall } from "./ai-db.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, randomBytes } from "node:crypto";
-import { q } from "./db.js";
+import { q, qAuth } from "./db.js";
 import {
   FORMATS,
   KINDS,
@@ -155,7 +155,7 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
     }
     const clientName = typeof body?.client_name === "string" ? body.client_name.trim().slice(0, 80) || "MCP Client" : "MCP Client";
     const clientId = `ul_client_${randomBytes(16).toString("hex")}`;
-    await q(
+    await qAuth(
       "INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris) VALUES ($1, $2, $3::jsonb)",
       [clientId, clientName, JSON.stringify(rawUris)],
     );
@@ -196,7 +196,7 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
       return ctx.res.status(page.status).send(page.html);
     }
 
-    const clients = await q("SELECT client_id, redirect_uris FROM mcp_oauth_clients WHERE client_id = $1 LIMIT 1", [clientId]);
+    const clients = await qAuth("SELECT client_id, redirect_uris FROM mcp_oauth_clients WHERE client_id = $1 LIMIT 1", [clientId]);
     const client = clients[0];
     const allowedUris: string[] = Array.isArray(client?.redirect_uris) ? client.redirect_uris : [];
     if (!client || !allowedUris.includes(redirectUri)) {
@@ -208,9 +208,9 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
       return ctx.res.status(page.status).send(page.html);
     }
 
-    await q("DELETE FROM mcp_oauth_codes WHERE expires_at < now()");
+    await qAuth("DELETE FROM mcp_oauth_codes WHERE expires_at < now()");
     const reqId = randomBytes(16).toString("hex");
-    await q(
+    await qAuth(
       `INSERT INTO mcp_oauth_codes (req_id, client_id, redirect_uri, code_challenge, oauth_state, scope, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')`,
       [reqId, clientId, redirectUri, codeChallenge, oauthState, scope],
@@ -250,7 +250,7 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
       return json(ctx.res, 400, { error: "invalid_request", error_description: "Parameter penukaran token tidak valid." });
     }
 
-    const rows = await q(
+    const rows = await qAuth(
       `UPDATE mcp_oauth_codes
        SET status = 'consumed'
        WHERE code_hash = $1 AND status = 'issued' AND expires_at > now()
@@ -270,11 +270,11 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
       return json(ctx.res, 400, { error: "invalid_grant", error_description: "Verifikasi PKCE gagal." });
     }
 
-    const clientRows = await q("SELECT client_name FROM mcp_oauth_clients WHERE client_id = $1 LIMIT 1", [clientId]);
+    const clientRows = await qAuth("SELECT client_name FROM mcp_oauth_clients WHERE client_id = $1 LIMIT 1", [clientId]);
     const label = String(clientRows[0]?.client_name || "Remote AI Agent (MCP)").slice(0, 80);
 
     const rawToken = `ul_mcp_${randomBytes(32).toString("hex")}`;
-    await q("INSERT INTO mcp_tokens (token_hash, user_id, label) VALUES ($1, $2, $3)", [
+    await qAuth("INSERT INTO mcp_tokens (token_hash, user_id, label) VALUES ($1, $2, $3)", [
       sha256(rawToken),
       row.user_id,
       label,
@@ -294,7 +294,7 @@ export async function handleMcpOAuth(ctx: RemoteCtx) {
 export async function completeMcpOAuthCallback(userId: string, mcpOAuthReqId: string): Promise<string | null> {
   if (!/^[0-9a-f]{32}$/.test(mcpOAuthReqId)) return null;
   const authCode = randomBytes(24).toString("hex");
-  const rows = await q(
+  const rows = await qAuth(
     `UPDATE mcp_oauth_codes
      SET status = 'issued', user_id = $1, code_hash = $2, expires_at = now() + interval '5 minutes'
      WHERE req_id = $3 AND status = 'pending' AND expires_at > now()
@@ -311,7 +311,7 @@ export async function completeMcpOAuthCallback(userId: string, mcpOAuthReqId: st
 export async function authenticateMcpBearer(req: VercelRequest): Promise<SessionUser | null> {
   const mcpToken = extractMcpBearerToken(req);
   if (!mcpToken) return null;
-  const rows = await q(
+  const rows = await qAuth(
     `SELECT u.id, u.email, u.name, u.picture, t.id AS token_id
      FROM mcp_tokens t
      JOIN users u ON u.id = t.user_id
@@ -320,7 +320,7 @@ export async function authenticateMcpBearer(req: VercelRequest): Promise<Session
     [sha256(mcpToken)],
   );
   if (!rows[0]) return null;
-  q("UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1", [rows[0].token_id]).catch(() => {});
+  qAuth("UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1", [rows[0].token_id]).catch(() => {});
   return {
     id: String(rows[0].id),
     email: String(rows[0].email ?? ""),

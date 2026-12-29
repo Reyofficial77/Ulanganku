@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { q } from "./db.js";
+import { qAuth } from "./db.js";
 import { HttpError, parseCookies, serializeCookie } from "./http.js";
 
 export const SESSION_COOKIE = "ulanganku_session";
@@ -95,14 +95,14 @@ export async function revokeSessionFromRequest(req: VercelRequest): Promise<void
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
     if (payload.typ === "participant") return;
     if (typeof payload.jti === "string" && payload.jti && typeof payload.exp === "number") {
-      await q(
+      await qAuth(
         `INSERT INTO revoked_sessions (jti, user_id, expires_at)
          VALUES ($1, $2, to_timestamp($3))
          ON CONFLICT (jti) DO NOTHING`,
         [payload.jti, typeof payload.sub === "string" ? payload.sub : null, payload.exp],
       );
       if (Math.random() < 0.1) {
-        q("DELETE FROM revoked_sessions WHERE expires_at < now()").catch(() => {});
+        qAuth("DELETE FROM revoked_sessions WHERE expires_at < now()").catch(() => {});
       }
     }
   } catch {
@@ -127,7 +127,7 @@ export async function getSession(req: VercelRequest): Promise<SessionUser | null
     if (!mcpToken) return null;
     try {
       const tokenHash = createHash("sha256").update(mcpToken).digest("hex");
-      const rows = await q(
+      const rows = await qAuth(
         `SELECT u.id, u.email, u.name, u.picture, t.id AS token_id
          FROM mcp_tokens t
          JOIN users u ON u.id = t.user_id
@@ -136,7 +136,7 @@ export async function getSession(req: VercelRequest): Promise<SessionUser | null
         [tokenHash],
       );
       if (!rows[0]) return null;
-      q("UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1", [rows[0].token_id]).catch(() => {});
+      qAuth("UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1", [rows[0].token_id]).catch(() => {});
       return {
         id: String(rows[0].id),
         email: String(rows[0].email ?? ""),
@@ -155,7 +155,7 @@ export async function getSession(req: VercelRequest): Promise<SessionUser | null
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
     if (!payload.sub || payload.typ === "participant") return null;
     if (typeof payload.jti === "string" && payload.jti) {
-      const revoked = await q(
+      const revoked = await qAuth(
         "SELECT 1 FROM revoked_sessions WHERE jti = $1 AND expires_at > now() LIMIT 1",
         [payload.jti],
       );

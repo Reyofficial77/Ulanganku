@@ -2,7 +2,7 @@ import { listUserAiModels, aiCreditStatus, listAiSessions, createAiSession, getA
 import { consumeFreeMcpCall } from "./_lib/ai-db.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, randomBytes } from "node:crypto";
-import { getDbHealth, q } from "./_lib/db.js";
+import { getDbHealth, isDbFullError, q, qAuth } from "./_lib/db.js";
 import { HttpError, getIp, getOrigin, json, maskIp, parseCookies, safeEqual, safeNext, serializeCookie } from "./_lib/http.js";
 import {
   SESSION_COOKIE,
@@ -225,6 +225,17 @@ async function handle(req: VercelRequest, res: VercelResponse) {
     if (error instanceof HttpError) {
       return json(res, error.status, { error: error.message });
     }
+    // DATABASE_URL penuh: zona data tidak dialihkan ke ALT agar data dashboard tidak tampil kosong.
+    if (isDbFullError(error)) {
+      console.error("Database utama penuh:", error);
+      return json(res, 503, {
+        error:
+          "Database utama sedang penuh (kuota DATABASE_URL tercapai). Login tetap tersedia melalui database cadangan, " +
+          "tetapi data dashboard/ulangan dibaca dari DATABASE_URL dan tidak dialihkan. " +
+          "Perpanjang kuota database atau kosongkan data agar aplikasi kembali normal.",
+        code: "DB_FULL",
+      });
+    }
     console.error(error);
     const message = error instanceof Error ? error.message : "Terjadi kesalahan server.";
     const isConfig = /belum diatur/.test(message);
@@ -355,7 +366,7 @@ async function chatCompletion(ctx: Ctx) {
         model: CHAT_MODEL,
       });
     }
-    await q(
+    await qAuth(
       `INSERT INTO users (id, email, name, picture) VALUES ($1, $2, $3, $4)
        ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, picture = EXCLUDED.picture`,
       [generationUser.id, generationUser.email, generationUser.name || generationUser.email.split("@")[0], generationUser.picture],
@@ -545,7 +556,8 @@ async function route(ctx: Ctx) {
 
   // Sesi Google bisa valid meskipun baris pengguna belum ada di database.
   // Sinkronkan pengguna sebelum route lain menulis data yang memiliki FK ke users(id).
-  await q(
+  // Zona AUTH: tetap berjalan lewat ALT_DATABASE_URL bila DATABASE_URL penuh.
+  await qAuth(
     `INSERT INTO users (id, email, name, picture)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (id) DO UPDATE SET
@@ -936,7 +948,8 @@ async function authRoutes(ctx: Ctx) {
 
     try {
       const profile = await exchangeCode(code, redirectUri);
-      await q(
+      // Zona AUTH: login Google tetap berhasil walau DATABASE_URL penuh (fallback ke ALT_DATABASE_URL).
+      await qAuth(
         `INSERT INTO users (id, email, name, picture) VALUES ($1, $2, $3, $4)
          ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, picture = COALESCE(NULLIF(EXCLUDED.picture, ''), users.picture)`,
         [profile.id, profile.email, profile.name, profile.picture],
@@ -956,7 +969,7 @@ async function authRoutes(ctx: Ctx) {
         const mcpReqId = appNonce.slice(4);
         let approved = false;
         if (/^[0-9a-f]{32}$/.test(mcpReqId)) {
-          const updated = await q(
+          const updated = await qAuth(
             `UPDATE mcp_auth_requests
              SET status = 'approved', user_id = $1
              WHERE id = $2 AND status = 'pending' AND expires_at > now()
@@ -976,8 +989,8 @@ async function authRoutes(ctx: Ctx) {
       if (appNonce && NONCE_RE.test(appNonce)) {
         // Alur aplikasi: jangan set sesi di browser eksternal, beri kode sekali pakai untuk WebView.
         const oneTimeCode = randomBytes(24).toString("hex");
-        await q("DELETE FROM login_codes WHERE expires_at < now()");
-        await q(
+        await qAuth("DELETE FROM login_codes WHERE expires_at < now()");
+        await qAuth(
           `INSERT INTO login_codes (code_hash, nonce_hash, user_id, expires_at)
            VALUES ($1, $2, $3, now() + interval '2 minutes')`,
           [sha256(oneTimeCode), sha256(appNonce), profile.id],
@@ -1010,14 +1023,14 @@ async function authRoutes(ctx: Ctx) {
       throw new HttpError(400, "Kode login tidak valid.");
     }
     // Kode langsung dihapus (sekali pakai), meski nonce salah.
-    const rows = await q(
+    const rows = await qAuth(
       "DELETE FROM login_codes WHERE code_hash = $1 AND expires_at > now() RETURNING user_id, nonce_hash",
       [sha256(code)],
     );
     if (!rows[0] || !safeEqual(String(rows[0].nonce_hash ?? ""), sha256(nonce))) {
       throw new HttpError(401, "Kode login kedaluwarsa atau tidak cocok. Silakan masuk lagi.");
     }
-    const users = await q("SELECT id, email, name, picture FROM users WHERE id = $1", [rows[0].user_id]);
+    const users = await qAuth("SELECT id, email, name, picture FROM users WHERE id = $1", [rows[0].user_id]);
     if (!users[0]) throw new HttpError(401, "Akun tidak ditemukan.");
     const user = { id: users[0].id as string, email: users[0].email as string, name: users[0].name as string, picture: (users[0].picture as string | null) ?? null };
     res.setHeader("Set-Cookie", await createSessionCookie(user, secure));
@@ -1041,10 +1054,10 @@ async function mcpAuthRoutes(ctx: Ctx) {
 
   if (action === "start" && method === "POST") {
     await assertIpRateLimit(ctx, "mcp-auth-start", 20);
-    await q("DELETE FROM mcp_auth_requests WHERE expires_at < now()");
+    await qAuth("DELETE FROM mcp_auth_requests WHERE expires_at < now()");
     const requestId = randomBytes(16).toString("hex");
     const pollSecret = randomBytes(32).toString("hex");
-    await q(
+    await qAuth(
       `INSERT INTO mcp_auth_requests (id, poll_secret_hash, expires_at)
        VALUES ($1, $2, now() + interval '10 minutes')`,
       [requestId, sha256(pollSecret)],
@@ -1061,7 +1074,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
     await assertIpRateLimit(ctx, "mcp-auth-login", 30);
     const reqId = ctx.url.searchParams.get("req") ?? "";
     const rows = /^[0-9a-f]{32}$/.test(reqId)
-      ? await q(
+      ? await qAuth(
           "SELECT id FROM mcp_auth_requests WHERE id = $1 AND status = 'pending' AND expires_at > now() LIMIT 1",
           [reqId],
         )
@@ -1087,7 +1100,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
     if (!/^[0-9a-f]{32}$/.test(requestId) || !/^[0-9a-f]{64}$/.test(pollSecret)) {
       throw new HttpError(400, "Parameter polling login MCP tidak valid.");
     }
-    const rows = await q(
+    const rows = await qAuth(
       "SELECT id, poll_secret_hash, status, user_id FROM mcp_auth_requests WHERE id = $1 AND expires_at > now() LIMIT 1",
       [requestId],
     );
@@ -1101,7 +1114,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
       return json(res, 200, { status: "pending" });
     }
     if (rows[0].status === "approved") {
-      const consumed = await q(
+      const consumed = await qAuth(
         "UPDATE mcp_auth_requests SET status = 'consumed' WHERE id = $1 AND status = 'approved' RETURNING user_id",
         [requestId],
       );
@@ -1109,12 +1122,12 @@ async function mcpAuthRoutes(ctx: Ctx) {
         return json(res, 410, { status: "consumed", error: "Sesi login sudah digunakan." });
       }
       const rawToken = `ul_mcp_${randomBytes(32).toString("hex")}`;
-      await q("INSERT INTO mcp_tokens (token_hash, user_id, label) VALUES ($1, $2, $3)", [
+      await qAuth("INSERT INTO mcp_tokens (token_hash, user_id, label) VALUES ($1, $2, $3)", [
         sha256(rawToken),
         consumed[0].user_id,
         label,
       ]);
-      const users = await q("SELECT id, email, name, picture FROM users WHERE id = $1 LIMIT 1", [consumed[0].user_id]);
+      const users = await qAuth("SELECT id, email, name, picture FROM users WHERE id = $1 LIMIT 1", [consumed[0].user_id]);
       const u = users[0];
       if (!u) throw new HttpError(401, "Akun tidak ditemukan.");
       return json(res, 200, {
@@ -1134,7 +1147,7 @@ async function mcpAuthRoutes(ctx: Ctx) {
   if (action === "revoke" && method === "POST") {
     const token = extractMcpBearerToken(ctx.req);
     if (!token) throw new HttpError(401, "Token MCP tidak valid.");
-    await q("UPDATE mcp_tokens SET revoked_at = now() WHERE token_hash = $1", [sha256(token)]);
+    await qAuth("UPDATE mcp_tokens SET revoked_at = now() WHERE token_hash = $1", [sha256(token)]);
     return json(res, 200, { ok: true });
   }
 

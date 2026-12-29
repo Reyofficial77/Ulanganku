@@ -5,6 +5,23 @@ type Row = Record<string, any>;
 type NeonClient = ReturnType<typeof neon>;
 type DbTarget = "primary" | "alt";
 
+/** Error saat DATABASE_URL (zona data) penuh atau kuota database tercapai. Dipetakan ke HTTP 503 oleh API. */
+export class DbFullError extends Error {
+  readonly code = "DB_FULL";
+  constructor(message?: string, options?: { cause?: unknown }) {
+    super(
+      message || "Database utama (DATABASE_URL) penuh atau kuota database tercapai. Data tidak dialihkan ke ALT agar tidak tampil kosong.",
+      options,
+    );
+    this.name = "DbFullError";
+  }
+}
+
+export function isDbFullError(error: unknown): boolean {
+  if (error instanceof DbFullError) return true;
+  return Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "DB_FULL");
+}
+
 const FAILOVER_COOLDOWN_MS = 10 * 60_000; // 10 menit sebelum mencoba primary lagi
 const SIZE_CHECK_INTERVAL_MS = 5 * 60_000; // Cek ukuran DB maks tiap 5 menit bila threshold aktif
 
@@ -26,10 +43,16 @@ const FAILOVER_SQLSTATES = new Set([
 
 const FAILOVER_HTTP_STATUSES = new Set([402, 429, 503, 507]);
 
-// Penting: fallback otomatis hanya berfungsi jika ALT_DATABASE_URL diisi
-// di Environment Variables Vercel (Project Settings → Environment Variables).
-// Tanpa ALT_DATABASE_URL, semua request tetap mencoba primary dan akan gagal
-// saat kuota Neon tercapai (HTTP 402 "exceeded the quota").
+// Dua zona akses database:
+//  1. Zona AUTH  (qAuth): login Google, sesi, token MCP, kode login. Memakai
+//     DATABASE_URL terlebih dahulu; jika penuh/kena kuota (HTTP 402, storage
+//     penuh, dsb.) langsung pindah ke ALT_DATABASE_URL agar login tetap bisa.
+//  2. Zona DATA  (q): dashboard, ulangan, template, PRO, chat, dsb. HANYA
+//     memakai DATABASE_URL. Bila penuh, query melempar DbFullError (503) agar
+//     aplikasi TIDAK diam-diam menampilkan data kosong dari ALT_DATABASE_URL.
+//     Isi DB_FORCE_ALT=1 bila memang ingin menjalankan semua zona di ALT.
+// Fallback AUTH hanya aktif jika ALT_DATABASE_URL diisi di Environment
+// Variables Vercel (Project Settings → Environment Variables).
 
 const FAILOVER_MESSAGE_RE =
   /\b(?:disk full|no space left|could not extend|insufficient storage|storage (?:quota|limit)|size limit|project size|data transfer quota|compute time quota|quota exceeded|limit exceeded|limit reached|exceeded the quota|read-only|read only transaction|endpoint is (?:disabled|suspended)|project is suspended|cannot execute .+ in a read-only|out of space|exceeded the .+ quota|too many connections)\b/i;
@@ -152,7 +175,23 @@ function activateFailover(reason: string) {
   }
 }
 
-function resolveInitialTarget(): DbTarget {
+/** Target zona DATA (dashboard, ulangan, dsb.): selalu DATABASE_URL, kecuali DATABASE_URL kosong atau DB_FORCE_ALT. */
+function resolveDataTarget(): DbTarget {
+  const hasPrimary = Boolean(getPrimaryUrl());
+  const hasAlt = hasAltDatabase();
+  if (!hasPrimary && hasAlt) {
+    failoverReason = "DATABASE_URL kosong, menggunakan ALT_DATABASE_URL.";
+    return "alt";
+  }
+  if (hasAlt && isForceAlt()) {
+    failoverReason = "DB_FORCE_ALT aktif.";
+    return "alt";
+  }
+  return "primary";
+}
+
+/** Target zona AUTH (login/sesi/token): DATABASE_URL, lalu ALT_DATABASE_URL saat primary penuh. */
+function resolveAuthTarget(): DbTarget {
   const hasPrimary = Boolean(getPrimaryUrl());
   const hasAlt = hasAltDatabase();
   if (!hasPrimary && hasAlt) {
@@ -203,9 +242,32 @@ export async function altQuery<T = Row>(text: string, params: unknown[] = []): P
   return (await getClientFor("alt").query(text, params)) as unknown as T[];
 }
 
-/** Jalankan query dengan placeholder $1, $2, ... dan fallback otomatis ke ALT_DATABASE_URL jika DB utama penuh. */
+/**
+ * Query zona DATA: dashboard, ulangan, hasil, template, PRO, chat, dsb.
+ * Selalu memakai DATABASE_URL (atau ALT bila DATABASE_URL kosong / DB_FORCE_ALT).
+ * Tidak pernah diam-diam pindah ke ALT_DATABASE_URL — bila DATABASE_URL penuh,
+ * lempar DbFullError agar API membalas 503 dengan pesan jelas, bukan data kosong.
+ */
 export async function q<T = Row>(text: string, params: unknown[] = []): Promise<T[]> {
-  let target = resolveInitialTarget();
+  const target = resolveDataTarget();
+  try {
+    await ensureSchemaFor(target);
+    return (await getClientFor(target).query(text, params)) as unknown as T[];
+  } catch (error) {
+    if (target === "primary" && isDbCapacityOrFailoverError(error)) {
+      throw new DbFullError(undefined, { cause: error });
+    }
+    throw error;
+  }
+}
+
+/**
+ * Query zona AUTH: login Google, sesi, kode login, token MCP.
+ * Memakai DATABASE_URL lebih dulu; bila penuh/kena kuota, langsung beralih
+ * ke ALT_DATABASE_URL agar login tidak ikut mati saat DATABASE_URL penuh.
+ */
+export async function qAuth<T = Row>(text: string, params: unknown[] = []): Promise<T[]> {
+  let target = resolveAuthTarget();
 
   if (target === "primary" && (await checkPrimaryThresholdIfConfigured())) {
     target = "alt";
@@ -226,15 +288,14 @@ export async function q<T = Row>(text: string, params: unknown[] = []): Promise<
 
 export async function getDbHealth() {
   const fallbackConfigured = hasAltDatabase();
+  const active: DbTarget = resolveDataTarget();
   let ok = false;
   let sizeMb: number | null = null;
-  let active: DbTarget = resolveInitialTarget();
   let errorMessage: string | null = null;
 
   try {
     const rows = await q<{ bytes: string | number }>("SELECT pg_database_size(current_database())::bigint AS bytes");
     ok = true;
-    active = resolveInitialTarget();
     const bytes = Number(rows[0]?.bytes ?? 0);
     if (Number.isFinite(bytes) && bytes > 0) {
       sizeMb = Math.round((bytes / (1024 * 1024)) * 10) / 10;
@@ -244,12 +305,15 @@ export async function getDbHealth() {
     errorMessage = error instanceof Error ? error.message : "Database error";
   }
 
+  const authFallbackActive = fallbackConfigured && Date.now() < failoverUntil;
   return {
     ok,
     active,
     fallbackConfigured,
     fallbackActive: active === "alt",
     fallbackReason: active === "alt" ? failoverReason : null,
+    authFallbackActive,
+    authFallbackReason: authFallbackActive ? failoverReason : null,
     sizeMb,
     ...(errorMessage ? { error: errorMessage } : {}),
   };
@@ -767,8 +831,9 @@ function ensureSchemaFor(target: DbTarget): Promise<void> {
           return;
         } catch (error) {
           lastError = error;
-          // Bila DB utama penuh/kena kuota saat migrasi, langsung hentikan retry agar segera failover ke ALT_DATABASE_URL.
-          if (target === "primary" && hasAltDatabase() && isDbCapacityOrFailoverError(error)) {
+          // Bila DB utama penuh/kena kuota saat migrasi, hentikan retry: zona AUTH langsung
+          // failover ke ALT_DATABASE_URL, zona DATA melempar DbFullError tanpa percobaan sia-sia.
+          if (target === "primary" && isDbCapacityOrFailoverError(error)) {
             throw error;
           }
           await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
@@ -785,7 +850,7 @@ function ensureSchemaFor(target: DbTarget): Promise<void> {
 }
 
 export async function ensureSchema(): Promise<void> {
-  const target = resolveInitialTarget();
+  const target = resolveAuthTarget();
   try {
     await ensureSchemaFor(target);
   } catch (error) {
