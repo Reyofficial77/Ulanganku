@@ -85,6 +85,12 @@ export default function AiPage() {
     };
   }, [modelMenuOpen]);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState("");
+  const messagesRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = messagesRef.current;
+    if (list) list.scrollTop = messages.length || pending ? list.scrollHeight : 0;
+  }, [messages, pending]);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     const [s, c] = await Promise.all([
@@ -97,6 +103,13 @@ export default function AiPage() {
   useEffect(() => {
     void refresh().catch((e: Error) => { setError(e.message); setServiceError(e.message); });
   }, [refresh]);
+
+  useEffect(() => {
+    const box = composerRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight}px`;
+  }, [input]);
 
   async function selectSession(id: string) {
     if (busy) return;
@@ -160,21 +173,23 @@ export default function AiPage() {
         id = data.session.id;
         setSelected(id);
       }
+      setPending(content);
+      setInput("");
       const fingerprint = JSON.stringify({ id, content, attachment, model });
       if (requestRef.current?.fingerprint !== fingerprint) requestRef.current = { fingerprint, id: crypto.randomUUID() };
       const result = await api<{ answer: string; credits: Credits }>(`/ai/sessions/${id}/messages`, { body: { content, attachment: attachment ? { name: attachment.name, mimeType: attachment.mimeType, data: attachment.data } : null, model, requestId: requestRef.current.id } });
       requestRef.current = null;
       setMessages((prev) => [...prev, { role: "user", content }, { role: "assistant", content: result.answer }]);
       setCredits(result.credits);
-      setInput("");
       setAttachment(null);
       await refresh().catch(() => {});
     } catch (e) {
       const message = (e as Error).message;
+      setInput((draft) => draft || content);
       setError(message);
       if (/database|skema AI|AI_DATABASE_URL/i.test(message)) setServiceError(message);
     }
-    finally { setBusy(false); }
+    finally { setPending(""); setBusy(false); }
   }
 
   async function removeSession() {
@@ -204,7 +219,7 @@ export default function AiPage() {
         </button>
         <h3>{t("Riwayat", "History")}</h3>
         {sessions.map((s) => <button type="button" key={s.id} disabled={busy} className={selected === s.id ? "ai-history-active" : ""} onClick={() => void selectSession(s.id)}>{s.title}</button>)}
-        {selected && <button type="button" disabled={busy} onClick={() => void removeSession()}>{t("Hapus percakapan", "Delete conversation")}</button>}
+        {selected && <button type="button" className="ai-history-delete" disabled={busy} onClick={() => void removeSession()}>{t("Hapus percakapan", "Delete conversation")}</button>}
       </div>
       <section className="ai-workspace">
         {serviceError && <div className="ai-service-status" role="status">
@@ -234,8 +249,8 @@ export default function AiPage() {
           <small>{t("Saldo top up pribadi", "Personal top-up balance")} {formatNumber(credits.paid)}</small>
           <AiBilling school={credits.school} />
         </div>}
-        <div className={messages.length ? "ai-messages" : "ai-empty"}>
-          {messages.length === 0 ? <div className="ai-welcome">
+        <div ref={messagesRef} className={messages.length || pending ? "ai-messages" : "ai-empty"} aria-live="polite">
+          {messages.length === 0 && !pending ? <div className="ai-welcome">
             <div className="ai-welcome-icon" aria-hidden="true"><Icon name="sparkle" size={24} /></div>
             <p className="ai-welcome-eyebrow">{t("ASISTEN PEMBELAJARAN", "LEARNING ASSISTANT")}</p>
             <h1>{t("Apa yang bisa saya bantu?", "How can I help you?")}</h1>
@@ -254,20 +269,40 @@ export default function AiPage() {
               <strong>{m.role === "user" ? t("Anda", "You") : "Ulanganku AI"}</strong>
               <MarkdownContent content={m.content} />
             </div>)}
+          {pending && <>
+            <div className="ai-message ai-message-user"><strong>{t("Anda", "You")}</strong><p>{pending}</p></div>
+            <div className="ai-message ai-message-assistant ai-typing" role="status">{t("Ulanganku AI sedang menulis…", "Ulanganku AI is writing…")}</div>
+          </>}
         </div>
         {error && <p className="notice notice-danger" role="alert">{error}</p>}
-        <form className="ai-composer" onSubmit={(e) => void send(e)}>
-          <textarea ref={composerRef} aria-label={t("Pesan untuk AI", "Message to AI")} placeholder={t("Tulis pesan...", "Message...")} maxLength={6000} value={input} onChange={(e) => setInput(e.target.value)} />
-          {attachment && <button type="button" className="btn btn-secondary" onClick={() => setAttachment(null)}>{attachment.displayName} ×</button>}
+        <form className="ai-composer" onSubmit={(e) => void send(e)}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); void attachFile(e.dataTransfer.files[0]); }}>
+          {attachment && <div className="ai-attachment">
+            <Icon name={attachment.mimeType === "application/pdf" ? "file" : "image"} size={15} />
+            <span>{attachment.displayName}</span>
+            <button type="button" aria-label={t("Hapus lampiran", "Remove attachment")} onClick={() => setAttachment(null)}><Icon name="close" size={14} /></button>
+          </div>}
+          <textarea ref={composerRef} rows={1} aria-label={t("Pesan untuk AI", "Message to AI")} placeholder={t("Tanyakan atau minta buatkan sesuatu…", "Ask or request something…")} maxLength={6000} value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => { const file = e.clipboardData.files[0]; if (file) { e.preventDefault(); void attachFile(file); } }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || !window.matchMedia("(pointer: fine)").matches) return;
+              e.preventDefault();
+              const submit = e.currentTarget.form?.querySelector<HTMLButtonElement>(".ai-send");
+              if (submit && !submit.disabled) e.currentTarget.form?.requestSubmit(submit);
+            }} />
+          {input.length > 5000 && <small className="ai-counter">{input.length} / 6000</small>}
           <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(e) => { void attachFile(e.target.files?.[0]); e.target.value = ""; }} />
           <div className="ai-composer-controls">
+            <button type="button" className="ai-tool-button" aria-label={t("Tambah lampiran", "Add attachment")} title={t("Lampirkan gambar atau PDF (maks. 2 MB)", "Attach an image or PDF (max 2 MB)")} onClick={() => fileInput.current?.click()}><Icon name="paperclip" size={18} /></button>
+            <button type="button" className="ai-tool-button" aria-label={t("Contoh perintah", "Example prompts")} aria-expanded={tools} onClick={() => { setTools(!tools); setModelMenuOpen(false); }}><Icon name="sparkle" size={17} /><span>{t("Contoh", "Examples")}</span></button>
             <div className="ai-model-picker" ref={modelPickerRef}>
-              <span className="ai-model-label">{t("Model", "Model")}</span>
               <div className="ai-model-control">
                 <button type="button" className="ai-model-trigger" aria-haspopup="listbox"
                   aria-expanded={modelMenuOpen} aria-controls="ai-model-options"
                   disabled={modelsLoading || models.length === 0}
-                  onClick={() => setModelMenuOpen((open) => !open)}
+                  onClick={() => { setTools(false); setModelMenuOpen((open) => !open); }}
                   onKeyDown={(event) => {
                     if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -314,13 +349,9 @@ export default function AiPage() {
                 </div>}
               </div>
             </div>
-            <div className="ai-composer-actions">
-              <button type="button" className="btn btn-secondary" aria-label={t("Tambah lampiran", "Add attachment")} onClick={() => fileInput.current?.click()}>+</button>
-              <button type="button" className="btn btn-secondary" aria-expanded={tools} onClick={() => setTools(!tools)}>Tools</button>
-              <button type="submit" className="btn btn-primary" disabled={busy || !input.trim() || !model || modelsLoading || !models.some((m) => m.id === model && m.available)} aria-label={t("Kirim", "Send")}><Icon name="arrow" size={18} /></button>
-            </div>
+            <button type="submit" className="ai-send" disabled={busy || !input.trim() || !model || modelsLoading || !models.some((m) => m.id === model && m.available)} aria-label={t("Kirim", "Send")}><Icon name="send" size={18} /></button>
           </div>
-          {tools && <div className="ai-tools">{prompts.map((p) => <button type="button" key={p} onClick={() => { setInput(p); setTools(false); }}>{p.trim()}</button>)}</div>}
+          {tools && <div className="ai-tools">{prompts.map((p) => <button type="button" key={p} onClick={() => { setInput(p); setTools(false); composerRef.current?.focus(); }}>{p.trim()}</button>)}</div>}
         </form>
       </section>
     </div>
