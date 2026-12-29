@@ -26,8 +26,13 @@ const FAILOVER_SQLSTATES = new Set([
 
 const FAILOVER_HTTP_STATUSES = new Set([402, 429, 503, 507]);
 
+// Penting: fallback otomatis hanya berfungsi jika ALT_DATABASE_URL diisi
+// di Environment Variables Vercel (Project Settings → Environment Variables).
+// Tanpa ALT_DATABASE_URL, semua request tetap mencoba primary dan akan gagal
+// saat kuota Neon tercapai (HTTP 402 "exceeded the quota").
+
 const FAILOVER_MESSAGE_RE =
-  /\b(?:disk full|no space left|could not extend|insufficient storage|storage (?:quota|limit)|size limit|project size|data transfer quota|compute time quota|quota exceeded|limit exceeded|limit reached|read-only|read only transaction|endpoint is (?:disabled|suspended)|project is suspended|cannot execute .+ in a read-only|out of space|exceeded the .+ quota|too many connections)\b/i;
+  /\b(?:disk full|no space left|could not extend|insufficient storage|storage (?:quota|limit)|size limit|project size|data transfer quota|compute time quota|quota exceeded|limit exceeded|limit reached|exceeded the quota|read-only|read only transaction|endpoint is (?:disabled|suspended)|project is suspended|cannot execute .+ in a read-only|out of space|exceeded the .+ quota|too many connections)\b/i;
 
 const clients: Record<DbTarget, NeonClient | null> = { primary: null, alt: null };
 const clientUrls: Record<DbTarget, string | null> = { primary: null, alt: null };
@@ -107,6 +112,16 @@ function extractHttpStatus(error: unknown): number | null {
   for (let depth = 0; depth < 4 && cur; depth += 1) {
     const status = Number(cur?.status ?? cur?.statusCode);
     if (Number.isInteger(status) && status >= 100 && status <= 599) return status;
+    // Neon membungkus kegagalan HTTP dalam pesan error, misalnya
+    // "Server error (HTTP status 402): ...", karena properti status
+    // tidak selalu tersedia pada objek error itu sendiri.
+    if (typeof cur?.message === "string") {
+      const match = cur.message.match(/HTTP status[:\s]+(\d{3})\b/);
+      if (match) {
+        const parsed = Number(match[1]);
+        if (parsed >= 100 && parsed <= 599) return parsed;
+      }
+    }
     cur = cur?.cause ?? cur?.sourceError;
   }
   return null;
